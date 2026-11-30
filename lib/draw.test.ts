@@ -156,22 +156,41 @@ describe("runDraw", () => {
     expect(() =>
       runDraw([1, 2, 3, 4], [[1, 2]], [], { magnets: [[1, 2]] }),
     ).toThrow(DrawError);
-
-    // Self-magnet without allowSelfDraw
-    expect(() =>
-      runDraw([1, 2, 3], [], [], { magnets: [[1, 1]] }),
-    ).toThrow(DrawError);
   });
 
-  it("allows a self-magnet when allowSelfDraw is enabled", () => {
-    const ids = [1, 2, 3];
+  it("allows a self-magnet even when allowSelfDraw is off, while nobody else self-draws", () => {
+    const ids = [1, 2, 3, 4, 5];
     for (let i = 0; i < RUNS; i++) {
       const { pairs } = runDraw(ids, [], [], {
-        allowSelfDraw: true,
+        allowSelfDraw: false,
         magnets: [[1, 1]],
       });
       expect(pairs.get(1)).toBe(1);
       expect([...pairs.values()].sort()).toEqual(ids);
+      for (const [g, r] of pairs) {
+        if (g !== 1) expect(g).not.toBe(r);
+      }
     }
+  });
+
+  it("allows a mixed self + other magnet pool when allowSelfDraw is off", () => {
+    const ids = [1, 2, 3, 4, 5];
+    const seen = new Set<number>();
+    for (let i = 0; i < RUNS; i++) {
+      const { pairs } = runDraw(ids, [], [], {
+        allowSelfDraw: false,
+        magnets: [
+          [1, 1],
+          [1, 2],
+        ],
+      });
+      const target = pairs.get(1)!;
+      expect([1, 2]).toContain(target);
+      seen.add(target);
+      for (const [g, r] of pairs) {
+        if (g !== 1) expect(g).not.toBe(r);
+      }
+    }
+    expect(seen).toEqual(new Set([1, 2]));
   });
 });

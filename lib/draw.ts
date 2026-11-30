@@ -62,9 +62,10 @@ function tryAssign(opts: SolveOptions): Map<number, number> | null {
   const { ids, forbidden, allowedByGiver, allowSelfDraw = false } = opts;
 
   const isAllowed = (giver: number, receiver: number) => {
-    if (!allowSelfDraw && receiver === giver) return false;
-    if (forbidden.has(pairKey(giver, receiver))) return false;
     const allowed = allowedByGiver.get(giver);
+    const selfAllowed = allowSelfDraw || Boolean(allowed?.has(giver));
+    if (!selfAllowed && receiver === giver) return false;
+    if (forbidden.has(pairKey(giver, receiver))) return false;
     if (allowed && !allowed.has(receiver)) return false;
     return true;
   };
@@ -155,12 +156,14 @@ export function runDraw(
   }
 
   // Quick feasibility check: every giver must have >=1 allowed receiver.
-  // Self is only a candidate when self-draw is enabled.
+  // Self is a candidate when self-draw is enabled OR explicitly listed in
+  // that giver's magnet targets.
   for (const g of ids) {
     const allowed = allowedByGiver.get(g);
+    const selfAllowed = allowSelfDraw || Boolean(allowed?.has(g));
     const ok = ids.some(
       (r) =>
-        (allowSelfDraw || r !== g) &&
+        (selfAllowed || r !== g) &&
         !hard.has(pairKey(g, r)) &&
         (!allowed || allowed.has(r)),
     );
