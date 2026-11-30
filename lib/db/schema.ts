@@ -118,6 +118,9 @@ export const draw = pgTable("draw", {
   // when true, a participant may be assigned to give a gift to themselves
   // (self-draw). Off by default — normal secret santa is a derangement.
   allowSelfDraw: boolean("allow_self_draw").notNull().default(false),
+  // when true, the draw must form a single cycle (A -> B -> ... -> A)
+  // covering every participant, with no separate sub-cycles.
+  fullCircle: boolean("full_circle").notNull().default(false),
   // How many previous draws to avoid repeating pairings from (soft
   // constraint). 0 = disabled (default), 1 = last draw, 2 = last two, etc.
   historyDepth: integer("history_depth").notNull().default(0),

@@ -28,6 +28,7 @@ const bodySchema = z.object({
   deliverPush: z.boolean().default(false),
   previewLimit: z.number().int().positive().max(100).default(3),
   allowSelfDraw: z.boolean().default(false),
+  fullCircle: z.boolean().default(false),
   // 0 = don't avoid previous pairings; N = avoid the last N draws.
   historyDepth: z.number().int().nonnegative().max(50).default(0),
   // ISO datetime string. When in the future the draw is created as a draft
@@ -44,6 +45,12 @@ export async function POST(req: NextRequest) {
   const parsed = bodySchema.safeParse(await req.json());
   if (!parsed.success) return badRequest("Invalid draw configuration.");
   const cfg = parsed.data;
+
+  if (cfg.fullCircle && cfg.allowSelfDraw) {
+    return badRequest(
+      "Incompatible options: Full Circle cannot be combined with Allow self-draw.",
+    );
+  }
 
   if (cfg.deliverWhatsapp && !isWhatsAppConfigured()) {
     return badRequest(
@@ -74,6 +81,7 @@ export async function POST(req: NextRequest) {
         deliverPush: cfg.deliverPush,
         previewLimit: cfg.previewLimit,
         allowSelfDraw: cfg.allowSelfDraw,
+        fullCircle: cfg.fullCircle,
         historyDepth: cfg.historyDepth,
         status: "draft",
         scheduledAt,

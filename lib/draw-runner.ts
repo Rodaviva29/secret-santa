@@ -75,6 +75,7 @@ export async function executeDraw(draw: Draw): Promise<ExecuteResult> {
     history,
     {
       allowSelfDraw: draw.allowSelfDraw,
+      fullCircle: draw.fullCircle,
       magnets: magnets.map((m) => [m.giverId, m.targetId] as [number, number]),
     },
   );

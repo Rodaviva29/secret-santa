@@ -193,4 +193,48 @@ describe("runDraw", () => {
     }
     expect(seen).toEqual(new Set([1, 2]));
   });
+
+  it("produces a single Hamiltonian cycle when fullCircle is enabled", () => {
+    const ids = [1, 2, 3, 4, 5, 6];
+    for (let i = 0; i < RUNS; i++) {
+      const { pairs } = runDraw(ids, [[1, 2]], [], { fullCircle: true });
+      // Walk from ids[0] and verify we visit every participant before returning.
+      const visited = new Set<number>();
+      let cur = ids[0];
+      while (!visited.has(cur)) {
+        visited.add(cur);
+        cur = pairs.get(cur)!;
+      }
+      expect(visited.size).toBe(ids.length);
+      expect(cur).toBe(ids[0]);
+      expect(pairs.get(1)).not.toBe(2);
+      expect(pairs.get(2)).not.toBe(1);
+    }
+  });
+
+  it("rejects incompatible options with fullCircle", () => {
+    // Full Circle + Allow self-draw
+    expect(() =>
+      runDraw([1, 2, 3, 4], [], [], { fullCircle: true, allowSelfDraw: true }),
+    ).toThrow(/Incompatible options/i);
+
+    // Full Circle + self-only magnet
+    expect(() =>
+      runDraw([1, 2, 3, 4], [], [], {
+        fullCircle: true,
+        magnets: [[1, 1]],
+      }),
+    ).toThrow(/Full Circle/i);
+
+    // Full Circle + magnets forcing a 2-cycle among 4 people
+    expect(() =>
+      runDraw([1, 2, 3, 4], [], [], {
+        fullCircle: true,
+        magnets: [
+          [1, 2],
+          [2, 1],
+        ],
+      }),
+    ).toThrow(/Full Circle/i);
+  });
 });

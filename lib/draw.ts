@@ -48,8 +48,59 @@ interface SolveOptions {
   allowedByGiver: Map<number, Set<number>>;
   /** when true, a giver may be matched to themselves (self-draw). */
   allowSelfDraw?: boolean;
+  /** when true, the assignment must form one single cycle covering all ids. */
+  fullCircle?: boolean;
   /** how many random restarts before giving up */
   attempts?: number;
+}
+
+/**
+ * Backtracking assignment for a single Hamiltonian cycle (Full Circle):
+ * start -> p1 -> p2 -> ... -> p_{n-1} -> start.
+ */
+function tryAssignCycle(opts: SolveOptions): Map<number, number> | null {
+  const { ids, forbidden, allowedByGiver } = opts;
+
+  const isAllowed = (giver: number, receiver: number) => {
+    if (receiver === giver) return false;
+    if (forbidden.has(pairKey(giver, receiver))) return false;
+    const allowed = allowedByGiver.get(giver);
+    if (allowed && !allowed.has(receiver)) return false;
+    return true;
+  };
+
+  // Every Hamiltonian cycle visits every node, so starting at a random node
+  // preserves uniformity while avoiding N-fold symmetry.
+  const start = ids[Math.floor(Math.random() * ids.length)];
+  const visited = new Set<number>([start]);
+  const pairs = new Map<number, number>();
+  let steps = 0;
+  const MAX_STEPS = 5000;
+
+  const backtrack = (current: number, depth: number): boolean => {
+    if (++steps > MAX_STEPS) return false;
+    if (depth === ids.length) {
+      if (isAllowed(current, start)) {
+        pairs.set(current, start);
+        return true;
+      }
+      return false;
+    }
+
+    const candidates = shuffle(ids).filter(
+      (next) => !visited.has(next) && isAllowed(current, next),
+    );
+    for (const next of candidates) {
+      pairs.set(current, next);
+      visited.add(next);
+      if (backtrack(next, depth + 1)) return true;
+      visited.delete(next);
+      pairs.delete(current);
+    }
+    return false;
+  };
+
+  return backtrack(start, 1) ? pairs : null;
 }
 
 /**
@@ -59,6 +110,7 @@ interface SolveOptions {
  * Returns null if this restart fails.
  */
 function tryAssign(opts: SolveOptions): Map<number, number> | null {
+  if (opts.fullCircle) return tryAssignCycle(opts);
   const { ids, forbidden, allowedByGiver, allowSelfDraw = false } = opts;
 
   const isAllowed = (giver: number, receiver: number) => {
@@ -110,6 +162,8 @@ function tryAssign(opts: SolveOptions): Map<number, number> | null {
 export interface RunDrawOptions {
   /** when true, a participant may draw themselves. Default false. */
   allowSelfDraw?: boolean;
+  /** when true, everyone forms a single continuous cycle (A -> B -> ... -> A). */
+  fullCircle?: boolean;
   /**
    * Directed magnet constraints `[giverId, targetId]`. Multiple entries for
    * the same giver form an OR pool (giver must draw one of those targets).
@@ -124,7 +178,7 @@ export interface RunDrawOptions {
  * @param exclusions symmetric forbidden pairs `[a, b]`
  * @param history    previous `giver->receiver` pairs to avoid as a soft
  *                   constraint (relaxed automatically if unsatisfiable)
- * @param options    extra solve options (e.g. allowSelfDraw, magnets)
+ * @param options    extra solve options (e.g. allowSelfDraw, fullCircle, magnets)
  */
 export function runDraw(
   ids: number[],
@@ -133,10 +187,17 @@ export function runDraw(
   options: RunDrawOptions = {},
 ): DrawResult {
   const allowSelfDraw = options.allowSelfDraw ?? false;
+  const fullCircle = options.fullCircle ?? false;
   const magnets = options.magnets ?? [];
 
   if (ids.length < 2) {
     throw new DrawError("Need at least 2 participants to run a draw.");
+  }
+
+  if (fullCircle && allowSelfDraw) {
+    throw new DrawError(
+      "Incompatible options: Full Circle cannot be combined with Allow self-draw.",
+    );
   }
 
   const hard = new Set<string>();
@@ -157,10 +218,16 @@ export function runDraw(
 
   // Quick feasibility check: every giver must have >=1 allowed receiver.
   // Self is a candidate when self-draw is enabled OR explicitly listed in
-  // that giver's magnet targets.
+  // that giver's magnet targets (unless Full Circle is on, which forbids
+  // 1-cycles).
   for (const g of ids) {
     const allowed = allowedByGiver.get(g);
-    const selfAllowed = allowSelfDraw || Boolean(allowed?.has(g));
+    if (fullCircle && allowed && allowed.size === 1 && allowed.has(g)) {
+      throw new DrawError(
+        "Incompatible options: Full Circle cannot be used when a magnet forces someone to draw themselves.",
+      );
+    }
+    const selfAllowed = !fullCircle && (allowSelfDraw || Boolean(allowed?.has(g)));
     const ok = ids.some(
       (r) =>
         (selfAllowed || r !== g) &&
@@ -169,7 +236,9 @@ export function runDraw(
     );
     if (!ok) {
       throw new DrawError(
-        "No valid assignment exists — exclusions or magnets are too restrictive.",
+        fullCircle
+          ? "No valid Full Circle exists — exclusions or magnets leave a participant with no valid target."
+          : "No valid assignment exists — exclusions or magnets are too restrictive.",
       );
     }
   }
@@ -186,23 +255,27 @@ export function runDraw(
         forbidden: softForbidden,
         allowedByGiver,
         allowSelfDraw,
+        fullCircle,
       });
       if (pairs) return { pairs };
     }
   }
 
-  // Phase 2: relax history, keep hard exclusions and magnets.
+  // Phase 2: relax history, keep hard exclusions, magnets, and fullCircle.
   for (let i = 0; i < ATTEMPTS; i++) {
     const pairs = tryAssign({
       ids,
       forbidden: hard,
       allowedByGiver,
       allowSelfDraw,
+      fullCircle,
     });
     if (pairs) return { pairs };
   }
 
   throw new DrawError(
-    "Could not find a valid assignment after many attempts — try relaxing exclusions or magnets.",
+    fullCircle
+      ? "Could not form a Full Circle — your exclusions or magnets create a conflict or force a smaller separate loop."
+      : "Could not find a valid assignment after many attempts — try relaxing exclusions or magnets.",
   );
 }

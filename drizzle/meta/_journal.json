@@ -50,6 +50,13 @@
       "when": 1796046536449,
       "tag": "0006_nosy_pandemic",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796053503105,
+      "tag": "0007_nasty_lester",
+      "breakpoints": true
     }
   ]
 }

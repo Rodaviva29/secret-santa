@@ -352,6 +352,7 @@ export function AdminPanel({
   const [deliverEmail, setDeliverEmail] = useState(false);
   const [deliverPush, setDeliverPush] = useState(false);
   const [allowSelfDraw, setAllowSelfDraw] = useState(false);
+  const [fullCircle, setFullCircle] = useState(false);
   const [historyDepth, setHistoryDepth] = useState("0");
   // datetime-local strings ("" = unset)
   const [scheduledAt, setScheduledAt] = useState("");
@@ -377,6 +378,7 @@ export function AdminPanel({
         deliverEmail,
         deliverPush,
         allowSelfDraw,
+        fullCircle,
         historyDepth: Number(historyDepth) || 0,
         // datetime-local has no timezone; interpret as local, send ISO.
         scheduledAt: scheduledAt ? new Date(scheduledAt).toISOString() : null,
@@ -1018,12 +1020,32 @@ export function AdminPanel({
               <span className="text-sm">
                 <span className="font-medium">Allow self-draw</span>
                 <span className="block text-xs text-muted-foreground">
-                  A person may be matched to themselves.
+                  A person may be matched to themselves. Incompatible with Full
+                  Circle.
                 </span>
               </span>
               <Switch
                 checked={allowSelfDraw}
-                onCheckedChange={setAllowSelfDraw}
+                onCheckedChange={(v) => {
+                  setAllowSelfDraw(v);
+                  if (v) setFullCircle(false);
+                }}
+              />
+            </label>
+            <label className="flex items-center justify-between gap-4 rounded-md border px-3 py-2.5">
+              <span className="text-sm">
+                <span className="font-medium">Full Circle</span>
+                <span className="block text-xs text-muted-foreground">
+                  Everyone forms one continuous chain (A → B → … → A) with no
+                  smaller separate loops.
+                </span>
+              </span>
+              <Switch
+                checked={fullCircle}
+                onCheckedChange={(v) => {
+                  setFullCircle(v);
+                  if (v) setAllowSelfDraw(false);
+                }}
               />
             </label>
             <Button type="submit" disabled={running}>
@@ -1032,7 +1054,12 @@ export function AdminPanel({
           </form>
 
           {drawError && (
-            <p className="mt-4 text-sm text-destructive">{drawError}</p>
+            <div
+              role="alert"
+              className="mt-4 rounded-md border border-destructive/50 bg-destructive/10 px-3 py-2.5 text-sm text-destructive"
+            >
+              {drawError}
+            </div>
           )}
 
           {result && (

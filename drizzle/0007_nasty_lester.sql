@@ -1,0 +1,1 @@
+ALTER TABLE "draw" ADD COLUMN "full_circle" boolean DEFAULT false NOT NULL;
