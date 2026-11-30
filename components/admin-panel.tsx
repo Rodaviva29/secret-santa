@@ -1,7 +1,16 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, ChevronDown, Link2 as LinkIcon, Trash2, X } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Download,
+  Link2 as LinkIcon,
+  Pencil,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -34,6 +43,12 @@ import {
 } from "@/components/ui/command";
 import { Switch } from "@/components/ui/switch";
 import { DateTimePicker } from "@/components/ui/datetime-picker";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import type {
   Draw,
   Exclusion,
@@ -48,6 +63,10 @@ import { MessageSettingsForm } from "@/components/message-settings";
 import { DrawHistory } from "@/components/draw-history";
 import { PhoneInput } from "@/components/phone-input";
 import { formatPhone } from "@/lib/phone";
+import {
+  parseParticipantsFile,
+  participantsToCsv,
+} from "@/lib/participants-io";
 import { cn } from "@/lib/utils";
 
 interface UserOption {
@@ -146,6 +165,113 @@ export function AdminPanel({
   async function delParticipant(id: number) {
     const res = await fetch(`/api/participants/${id}`, { method: "DELETE" });
     if (res.ok) router.refresh();
+  }
+
+  /* -------- edit participant -------- */
+  const [editing, setEditing] = useState<Participant | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editPhone, setEditPhone] = useState("");
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+
+  function openEdit(p: Participant) {
+    setEditing(p);
+    setEditName(p.name);
+    setEditPhone(p.phone ?? "");
+    setEditError(null);
+  }
+
+  async function saveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editing) return;
+    setEditBusy(true);
+    setEditError(null);
+    const res = await fetch(`/api/participants/${editing.id}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: editName.trim(),
+        phone: editPhone || null,
+      }),
+    });
+    setEditBusy(false);
+    if (res.ok) {
+      setEditing(null);
+      router.refresh();
+    } else {
+      const json = await res.json().catch(() => ({}));
+      setEditError(json.error ?? "Could not update participant.");
+    }
+  }
+
+  /* -------- export / import participants -------- */
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importStatus, setImportStatus] = useState<{
+    kind: "ok" | "error";
+    text: string;
+  } | null>(null);
+
+  function exportParticipants() {
+    const csv = participantsToCsv(participants);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "participants.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+
+    setImportStatus(null);
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const items = parseParticipantsFile(text);
+      if (items.length === 0) {
+        setImportStatus({
+          kind: "error",
+          text: "No valid participants found in file.",
+        });
+        return;
+      }
+
+      const res = await fetch("/api/participants/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ participants: items }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setImportStatus({
+          kind: "error",
+          text: json.error ?? "Import failed.",
+        });
+        return;
+      }
+      const imported = Number(json.imported ?? 0);
+      const skipped = Number(json.skipped ?? 0);
+      setImportStatus({
+        kind: "ok",
+        text:
+          skipped > 0
+            ? `Imported ${imported} participant${imported === 1 ? "" : "s"} (${skipped} duplicate${skipped === 1 ? "" : "s"} skipped).`
+            : `Imported ${imported} participant${imported === 1 ? "" : "s"}.`,
+      });
+      router.refresh();
+    } catch (err) {
+      setImportStatus({
+        kind: "error",
+        text: err instanceof Error ? err.message : "Could not read file.",
+      });
+    } finally {
+      setImporting(false);
+    }
   }
 
   /* -------- exclusions -------- */
@@ -361,13 +487,57 @@ export function AdminPanel({
         <>
       {/* Participants */}
       <Card>
-        <CardHeader>
-          <CardTitle>Participants ({participants.length})</CardTitle>
-          <CardDescription>
-            People sign up themselves; you can also add stand-ins here.
-          </CardDescription>
+        <CardHeader className="flex flex-col gap-3 space-y-0 sm:flex-row sm:items-start sm:justify-between">
+          <div>
+            <CardTitle>Participants ({participants.length})</CardTitle>
+            <CardDescription>
+              People sign up themselves; you can also add, edit, or import them
+              here.
+            </CardDescription>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".csv,.json,text/csv,application/json"
+              onChange={handleImportFile}
+              className="hidden"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={importing}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload className="mr-1.5 size-3.5" />
+              {importing ? "Importing…" : "Import"}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={participants.length === 0}
+              onClick={exportParticipants}
+            >
+              <Download className="mr-1.5 size-3.5" />
+              Export
+            </Button>
+          </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          {importStatus && (
+            <p
+              className={cn(
+                "rounded-md border px-3 py-2 text-xs",
+                importStatus.kind === "error"
+                  ? "border-destructive/40 text-destructive"
+                  : "text-muted-foreground",
+              )}
+            >
+              {importStatus.text}
+            </p>
+          )}
           <ul className="space-y-2">
             {participants.map((p) => {
               const linkedUser = p.userId ? userById.get(p.userId) : undefined;
@@ -437,6 +607,14 @@ export function AdminPanel({
                     <Button
                       variant="ghost"
                       size="icon"
+                      onClick={() => openEdit(p)}
+                      aria-label="Edit"
+                    >
+                      <Pencil className="size-4 text-muted-foreground" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
                       onClick={() => delParticipant(p.id)}
                       aria-label="Remove"
                     >
@@ -462,6 +640,55 @@ export function AdminPanel({
           </form>
         </CardContent>
       </Card>
+
+      {/* Edit participant modal */}
+      <Dialog open={editing !== null} onOpenChange={(o) => !o && setEditing(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit participant</DialogTitle>
+          </DialogHeader>
+          <form onSubmit={saveEdit} className="space-y-4">
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="edit-p-name">Name</Label>
+              <Input
+                id="edit-p-name"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                required
+              />
+            </div>
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <Label>Phone</Label>
+                {editPhone && (
+                  <button
+                    type="button"
+                    onClick={() => setEditPhone("")}
+                    className="text-xs text-muted-foreground underline hover:text-foreground"
+                  >
+                    Clear phone
+                  </button>
+                )}
+              </div>
+              <PhoneInput value={editPhone} onChange={setEditPhone} />
+            </div>
+            {editError && <p className="text-sm text-destructive">{editError}</p>}
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditing(null)}
+                disabled={editBusy}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={editBusy || !editName.trim()}>
+                {editBusy ? "Saving…" : "Save"}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* Exclusions */}
       <Card>
