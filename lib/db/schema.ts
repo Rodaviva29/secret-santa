@@ -5,6 +5,7 @@ import {
   serial,
   text,
   timestamp,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 /* ------------------------------------------------------------------ */
@@ -168,6 +169,28 @@ export const exclusion = pgTable("exclusion", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+/**
+ * A directed magnet constraint: giver `giverId` must draw one of their
+ * configured `targetId` participants (OR semantics across rows for the
+ * same `giverId`).
+ */
+export const magnet = pgTable(
+  "magnet",
+  {
+    id: serial("id").primaryKey(),
+    giverId: integer("giver_id")
+      .notNull()
+      .references(() => participant.id, { onDelete: "cascade" }),
+    targetId: integer("target_id")
+      .notNull()
+      .references(() => participant.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("magnet_giver_target_idx").on(table.giverId, table.targetId),
+  ],
+);
+
 /** A wishlist line owned by a participant, visible to their santa. */
 export const wishlistItem = pgTable("wishlist_item", {
   id: serial("id").primaryKey(),
@@ -210,6 +233,7 @@ export type Participant = typeof participant.$inferSelect;
 export type Draw = typeof draw.$inferSelect;
 export type Assignment = typeof assignment.$inferSelect;
 export type Exclusion = typeof exclusion.$inferSelect;
+export type Magnet = typeof magnet.$inferSelect;
 export type WishlistItem = typeof wishlistItem.$inferSelect;
 export type AppSetting = typeof appSetting.$inferSelect;
 export type PushSubscription = typeof pushSubscription.$inferSelect;

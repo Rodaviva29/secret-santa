@@ -44,7 +44,7 @@ async function sendOne(input: EmailInput): Promise<EmailResult> {
       to: input.to,
       subject: input.subject,
       text: input.text,
-      html: input.html ?? `<p>${escapeHtml(input.text)}</p>`,
+      html: input.html ?? `<p>${escapeHtml(input.text).replace(/\n/g, "<br />")}</p>`,
     });
     if (error) return { to: input.to, ok: false, error: error.message };
     return { to: input.to, ok: true };

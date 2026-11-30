@@ -14,10 +14,14 @@ const GRAPH_VERSION = "v19.0";
 export interface SendInput {
   /** recipient phone in international format, digits only e.g. 351912345678 */
   to: string;
-  /** first template body param — always the giver's name */
-  giverName: string;
-  /** second template body param — assignee name OR reveal URL */
-  secondParam: string;
+  /** "text" sends a free-form WhatsApp message; "template" uses WA_TEMPLATE_NAME. */
+  mode?: "text" | "template";
+  /** free-form message body when mode === "text" */
+  text?: string;
+  /** first template body param — always the giver's name (mode === "template") */
+  giverName?: string;
+  /** second template body param — assignee name, reveal URL, or custom text */
+  secondParam?: string;
 }
 
 export interface SendResult {
@@ -26,50 +30,67 @@ export interface SendResult {
   error?: string;
 }
 
-function getConfig() {
+function getBaseConfig() {
   const token = process.env.WA_API_TOKEN;
   const phoneId = process.env.WA_PHONE_NUMBER_ID;
-  const template = process.env.WA_TEMPLATE_NAME;
-  const language = process.env.WA_TEMPLATE_LANGUAGE ?? "pt_PT";
-  if (!token || !phoneId || !template) {
+  if (!token || !phoneId) {
     throw new Error(
-      "WhatsApp not configured: set WA_API_TOKEN, WA_PHONE_NUMBER_ID and WA_TEMPLATE_NAME.",
+      "WhatsApp not configured: set WA_API_TOKEN and WA_PHONE_NUMBER_ID.",
     );
   }
-  return { token, phoneId, template, language };
+  return {
+    token,
+    phoneId,
+    template: process.env.WA_TEMPLATE_NAME,
+    language: process.env.WA_TEMPLATE_LANGUAGE ?? "pt_PT",
+  };
 }
 
 /** True when the env is configured enough to attempt WhatsApp sends. */
 export function isWhatsAppConfigured(): boolean {
-  return Boolean(
-    process.env.WA_API_TOKEN &&
-      process.env.WA_PHONE_NUMBER_ID &&
-      process.env.WA_TEMPLATE_NAME,
-  );
+  return Boolean(process.env.WA_API_TOKEN && process.env.WA_PHONE_NUMBER_ID);
 }
 
 async function sendOne(input: SendInput): Promise<SendResult> {
-  const { token, phoneId, template, language } = getConfig();
+  const { token, phoneId, template, language } = getBaseConfig();
   const url = `https://graph.facebook.com/${GRAPH_VERSION}/${phoneId}/messages`;
+  const mode = input.mode ?? "template";
 
-  const body = {
-    messaging_product: "whatsapp",
-    to: input.to,
-    type: "template",
-    template: {
-      name: template,
-      language: { code: language },
-      components: [
-        {
-          type: "body",
-          parameters: [
-            { type: "text", text: input.giverName },
-            { type: "text", text: input.secondParam },
-          ],
-        },
-      ],
-    },
-  };
+  let body: Record<string, unknown>;
+  if (mode === "text") {
+    body = {
+      messaging_product: "whatsapp",
+      to: input.to,
+      type: "text",
+      text: { body: input.text ?? "" },
+    };
+  } else {
+    if (!template) {
+      return {
+        to: input.to,
+        ok: false,
+        error: "WA_TEMPLATE_NAME is not set for template mode.",
+      };
+    }
+    body = {
+      messaging_product: "whatsapp",
+      to: input.to,
+      type: "template",
+      template: {
+        name: template,
+        language: { code: language },
+        components: [
+          {
+            type: "body",
+            parameters: [
+              { type: "text", text: input.giverName ?? "" },
+              { type: "text", text: input.secondParam ?? "" },
+            ],
+          },
+        ],
+      },
+    };
+  }
 
   try {
     const res = await fetch(url, {

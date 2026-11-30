@@ -7,6 +7,8 @@ import { DrawError, runDraw } from "@/lib/draw";
 import { isWhatsAppConfigured, sendBatch, type SendInput } from "@/lib/whatsapp";
 import { isEmailConfigured, sendEmailBatch } from "@/lib/email";
 import { isPushConfigured, pushToUsers } from "@/lib/push";
+import { renderMessageTemplate } from "@/lib/messages";
+import { getMessageSettings } from "@/lib/settings";
 
 export interface DeliverySummary {
   whatsapp: { sent: number; failed: number; errors: string[] } | null;
@@ -43,6 +45,7 @@ export async function executeDraw(draw: Draw): Promise<ExecuteResult> {
   }
 
   const exclusions = await db.select().from(schema.exclusion);
+  const magnets = await db.select().from(schema.magnet);
 
   // History soft-constraint: avoid pairings from the most recent
   // `historyDepth` other draws. 0 = disabled.
@@ -70,7 +73,10 @@ export async function executeDraw(draw: Draw): Promise<ExecuteResult> {
     participants.map((p) => p.id),
     exclusions.map((e) => [e.aId, e.bId] as [number, number]),
     history,
-    { allowSelfDraw: draw.allowSelfDraw },
+    {
+      allowSelfDraw: draw.allowSelfDraw,
+      magnets: magnets.map((m) => [m.giverId, m.targetId] as [number, number]),
+    },
   );
 
   const byId = new Map(participants.map((p) => [p.id, p]));
@@ -83,24 +89,49 @@ export async function executeDraw(draw: Draw): Promise<ExecuteResult> {
   await db.insert(schema.assignment).values(rows);
 
   const base = appBaseUrl();
+  const messages = await getMessageSettings();
   const delivery: DeliverySummary = { whatsapp: null, email: null, push: null };
 
-  // ---- WhatsApp (channel-gated) — sends the match's name directly ----
+  const varsFor = (r: (typeof rows)[number]) => {
+    const giver = byId.get(r.giverId)!;
+    const receiver = byId.get(r.receiverId)!;
+    return {
+      giver: giver.name,
+      receiver: receiver.name,
+      draw: draw.name,
+      budget: draw.budget,
+      revealUrl: `${base}/reveal/${r.revealToken}`,
+    };
+  };
+
+  // ---- WhatsApp (channel-gated) ----
   if (draw.deliverWhatsapp && isWhatsAppConfigured()) {
     const inputs: SendInput[] = [];
     const skipped: string[] = [];
     for (const r of rows) {
       const giver = byId.get(r.giverId)!;
-      const receiver = byId.get(r.receiverId)!;
       if (!giver.phone) {
         skipped.push(`${giver.name} has no phone number`);
         continue;
       }
-      inputs.push({
-        to: giver.phone,
-        giverName: giver.name,
-        secondParam: receiver.name,
-      });
+      const vars = varsFor(r);
+      if (messages.whatsappMode === "template") {
+        inputs.push({
+          to: giver.phone,
+          mode: "template",
+          giverName: giver.name,
+          secondParam: renderMessageTemplate(
+            messages.whatsappTemplateParam,
+            vars,
+          ),
+        });
+      } else {
+        inputs.push({
+          to: giver.phone,
+          mode: "text",
+          text: renderMessageTemplate(messages.whatsappBody, vars),
+        });
+      }
     }
     const results = await sendBatch(inputs);
     delivery.whatsapp = {
@@ -113,7 +144,7 @@ export async function executeDraw(draw: Draw): Promise<ExecuteResult> {
     };
   }
 
-  // ---- Email (channel-gated) — names the match directly ----
+  // ---- Email (channel-gated) ----
   if (draw.deliverEmail && isEmailConfigured()) {
     const users = await db.select().from(schema.user);
     const emailByParticipant = new Map<number, string>();
@@ -126,14 +157,11 @@ export async function executeDraw(draw: Draw): Promise<ExecuteResult> {
       .map((r) => {
         const to = emailByParticipant.get(r.giverId);
         if (!to) return null;
-        const giver = byId.get(r.giverId)!;
-        const receiver = byId.get(r.receiverId)!;
-        const budgetLine =
-          draw.budget != null ? ` The budget is ${draw.budget}.` : "";
+        const vars = varsFor(r);
         return {
           to,
-          subject: `🎁 ${draw.name}: your secret santa match`,
-          text: `Hi ${giver.name}! For "${draw.name}", your secret santa match is ${receiver.name}.${budgetLine}`,
+          subject: renderMessageTemplate(messages.emailSubject, vars),
+          text: renderMessageTemplate(messages.emailBody, vars),
         };
       })
       .filter((x): x is NonNullable<typeof x> => x !== null);
@@ -146,17 +174,17 @@ export async function executeDraw(draw: Draw): Promise<ExecuteResult> {
     }
   }
 
-  // ---- Web Push (channel-gated) — names the match directly ----
+  // ---- Web Push (channel-gated) ----
   if (draw.deliverPush && isPushConfigured()) {
     let sent = 0;
     let failed = 0;
     for (const r of rows) {
       const giver = byId.get(r.giverId)!;
-      const receiver = byId.get(r.receiverId)!;
       if (!giver.userId) continue;
+      const vars = varsFor(r);
       const res = await pushToUsers([giver.userId], {
-        title: `🎁 ${draw.name}`,
-        body: `Your secret santa match is ${receiver.name}.`,
+        title: renderMessageTemplate(messages.pushTitle, vars),
+        body: renderMessageTemplate(messages.pushBody, vars),
         url: "/dashboard",
       });
       sent += res.sent;

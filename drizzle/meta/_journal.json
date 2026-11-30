@@ -43,6 +43,13 @@
       "when": 1780573493338,
       "tag": "0005_brainy_energizer",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796046536449,
+      "tag": "0006_nosy_pandemic",
+      "breakpoints": true
     }
   ]
 }

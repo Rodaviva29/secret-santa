@@ -98,4 +98,80 @@ describe("runDraw", () => {
       for (const [g, r] of pairs) expect(g).not.toBe(r);
     }
   });
+
+  it("restricts a giver to their magnet pool", () => {
+    const ids = [1, 2, 3, 4, 5, 6];
+    const magnets: Array<[number, number]> = [
+      [1, 2],
+      [1, 3],
+    ];
+    const seen = new Set<number>();
+    for (let i = 0; i < RUNS; i++) {
+      const { pairs } = runDraw(ids, [], [], { magnets });
+      const target = pairs.get(1)!;
+      expect([2, 3]).toContain(target);
+      seen.add(target);
+      expect([...pairs.values()].sort()).toEqual(ids);
+      for (const [g, r] of pairs) expect(g).not.toBe(r);
+    }
+    // Both targets in the pool should appear across many runs.
+    expect(seen).toEqual(new Set([2, 3]));
+  });
+
+  it("forces a single-target magnet", () => {
+    const ids = [1, 2, 3, 4, 5];
+    for (let i = 0; i < RUNS; i++) {
+      const { pairs } = runDraw(ids, [], [], { magnets: [[1, 4]] });
+      expect(pairs.get(1)).toBe(4);
+    }
+  });
+
+  it("honours both magnets and exclusions together", () => {
+    const ids = [1, 2, 3, 4, 5];
+    // 1 is magnetized to {2, 3}, but 1 and 2 are excluded -> 1 must draw 3.
+    for (let i = 0; i < RUNS; i++) {
+      const { pairs } = runDraw(ids, [[1, 2]], [], {
+        magnets: [
+          [1, 2],
+          [1, 3],
+        ],
+      });
+      expect(pairs.get(1)).toBe(3);
+      expect(pairs.get(2)).not.toBe(1);
+    }
+  });
+
+  it("throws when magnets conflict with each other or exclusions", () => {
+    // Two givers magnetized to the same single target
+    expect(() =>
+      runDraw([1, 2, 3, 4], [], [], {
+        magnets: [
+          [1, 3],
+          [2, 3],
+        ],
+      }),
+    ).toThrow(DrawError);
+
+    // Magnet target is excluded
+    expect(() =>
+      runDraw([1, 2, 3, 4], [[1, 2]], [], { magnets: [[1, 2]] }),
+    ).toThrow(DrawError);
+
+    // Self-magnet without allowSelfDraw
+    expect(() =>
+      runDraw([1, 2, 3], [], [], { magnets: [[1, 1]] }),
+    ).toThrow(DrawError);
+  });
+
+  it("allows a self-magnet when allowSelfDraw is enabled", () => {
+    const ids = [1, 2, 3];
+    for (let i = 0; i < RUNS; i++) {
+      const { pairs } = runDraw(ids, [], [], {
+        allowSelfDraw: true,
+        magnets: [[1, 1]],
+      });
+      expect(pairs.get(1)).toBe(1);
+      expect([...pairs.values()].sort()).toEqual(ids);
+    }
+  });
 });

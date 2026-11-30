@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { ShieldCheck } from "lucide-react";
 import { db, schema } from "@/lib/db";
 import { getCurrentUser, isAdmin } from "@/lib/session";
-import { getOgSettings } from "@/lib/settings";
+import { getMessageSettings, getOgSettings } from "@/lib/settings";
 import { getAllPairings } from "@/lib/pairings";
 import { isEmailConfigured } from "@/lib/email";
 import { isPushConfigured } from "@/lib/push";
@@ -18,6 +18,7 @@ export default async function AdminPage() {
 
   const participants = await db.select().from(schema.participant);
   const exclusions = await db.select().from(schema.exclusion);
+  const magnets = await db.select().from(schema.magnet);
   const users = await db
     .select({
       id: schema.user.id,
@@ -26,6 +27,7 @@ export default async function AdminPage() {
     })
     .from(schema.user);
   const og = await getOgSettings();
+  const messages = await getMessageSettings();
   const pairings = await getAllPairings();
   const integrations = {
     whatsapp: isWhatsAppConfigured(),
@@ -48,9 +50,11 @@ export default async function AdminPage() {
       <AdminPanel
         participants={participants}
         exclusions={exclusions}
+        magnets={magnets}
         pairings={pairings}
         users={users}
         og={og}
+        messages={messages}
         integrations={integrations}
       />
     </main>

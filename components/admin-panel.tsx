@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Link2 as LinkIcon, Trash2 } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Link2 as LinkIcon, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -19,6 +19,19 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import { Switch } from "@/components/ui/switch";
 import { DateTimePicker } from "@/components/ui/datetime-picker";
 import {
@@ -27,15 +40,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { ChevronRight } from "lucide-react";
 import type {
   Draw,
   Exclusion,
+  Magnet,
   Participant,
 } from "@/lib/db/schema";
 import type { OgSettings } from "@/lib/settings";
+import type { MessageSettings } from "@/lib/messages";
 import type { DrawPairs } from "@/lib/pairings";
 import { OgSettingsForm } from "@/components/og-settings";
+import { MessageSettingsForm } from "@/components/message-settings";
+import { PhoneInput } from "@/components/phone-input";
 import { formatPhone } from "@/lib/phone";
 import { cn } from "@/lib/utils";
 
@@ -54,9 +70,11 @@ interface Integrations {
 interface Props {
   participants: Participant[];
   exclusions: Exclusion[];
+  magnets: Magnet[];
   pairings: DrawPairs[];
   users: UserOption[];
   og: OgSettings;
+  messages: MessageSettings;
   integrations: Integrations;
 }
 
@@ -78,9 +96,11 @@ type DrawResponse = {
 export function AdminPanel({
   participants,
   exclusions,
+  magnets,
   pairings,
   users,
   og,
+  messages,
   integrations,
 }: Props) {
   const router = useRouter();
@@ -152,6 +172,53 @@ export function AdminPanel({
 
   async function delExclusion(id: number) {
     const res = await fetch(`/api/exclusions/${id}`, { method: "DELETE" });
+    if (res.ok) router.refresh();
+  }
+
+  /* -------- magnets -------- */
+  const magnetsByGiver = new Map<number, number[]>();
+  for (const m of magnets) {
+    const list = magnetsByGiver.get(m.giverId) ?? [];
+    list.push(m.targetId);
+    magnetsByGiver.set(m.giverId, list);
+  }
+  const magnetEntries = [...magnetsByGiver.entries()];
+
+  const [magGiver, setMagGiver] = useState("");
+  const [magTargets, setMagTargets] = useState<number[]>([]);
+  const [magOpen, setMagOpen] = useState(false);
+
+  function toggleMagTarget(id: number) {
+    setMagTargets((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  }
+
+  async function addMagnet(e: React.FormEvent) {
+    e.preventDefault();
+    if (!magGiver || magTargets.length === 0) return;
+    const res = await fetch("/api/magnets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        giverId: Number(magGiver),
+        targetIds: magTargets,
+      }),
+    });
+    if (res.ok) {
+      setMagGiver("");
+      setMagTargets([]);
+      setMagOpen(false);
+      router.refresh();
+    }
+  }
+
+  async function delMagnet(giverId: number, targetId?: number) {
+    const url =
+      targetId != null
+        ? `/api/magnets/${giverId}?targetId=${targetId}`
+        : `/api/magnets/${giverId}`;
+    const res = await fetch(url, { method: "DELETE" });
     if (res.ok) router.refresh();
   }
 
@@ -250,6 +317,7 @@ export function AdminPanel({
 
       {tab === "technical" && (
         <div className="space-y-6">
+          <MessageSettingsForm initial={messages} />
           <OgSettingsForm initial={og} />
 
           {/* Integrations status */}
@@ -373,16 +441,15 @@ export function AdminPanel({
           </ul>
           <form onSubmit={addParticipant} className="flex flex-col gap-2 sm:flex-row">
             <Input
+              className="sm:flex-1"
               placeholder="Name"
               value={pName}
               onChange={(e) => setPName(e.target.value)}
               required
             />
-            <Input
-              placeholder="Phone (optional)"
-              value={pPhone}
-              onChange={(e) => setPPhone(e.target.value)}
-            />
+            <div className="sm:flex-1">
+              <PhoneInput value={pPhone} onChange={setPPhone} />
+            </div>
             <Button type="submit">Add</Button>
           </form>
         </CardContent>
@@ -452,6 +519,138 @@ export function AdminPanel({
           </form>
         </CardContent>
       </Card>
+
+      {/* Magnets */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Magnets</CardTitle>
+          <CardDescription>
+            Force a person to only draw one of the selected targets.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <ul className="space-y-2">
+            {magnetEntries.length === 0 && (
+              <li className="text-sm text-muted-foreground">No magnets.</li>
+            )}
+            {magnetEntries.map(([giverId, targetIds]) => (
+              <li
+                key={giverId}
+                className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm"
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium">
+                    {nameById.get(giverId) ?? `#${giverId}`}
+                  </span>
+                  <span className="text-muted-foreground">→</span>
+                  {targetIds.map((tId) => (
+                    <span
+                      key={tId}
+                      className="inline-flex items-center gap-1 rounded-md bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground"
+                    >
+                      {nameById.get(tId) ?? `#${tId}`}
+                      <button
+                        type="button"
+                        onClick={() => delMagnet(giverId, tId)}
+                        className="rounded-sm text-muted-foreground hover:text-foreground"
+                        aria-label={`Remove ${nameById.get(tId) ?? `#${tId}`}`}
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => delMagnet(giverId)}
+                  aria-label="Remove magnet"
+                >
+                  <Trash2 className="text-destructive" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+          <form onSubmit={addMagnet} className="flex flex-col gap-2 sm:flex-row">
+            <Select value={magGiver} onValueChange={setMagGiver}>
+              <SelectTrigger>
+                <SelectValue placeholder="Person" />
+              </SelectTrigger>
+              <SelectContent>
+                {participants.map((p) => (
+                  <SelectItem key={p.id} value={String(p.id)}>
+                    {p.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Popover open={magOpen} onOpenChange={setMagOpen}>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  className={cn(
+                    "flex h-9 w-full items-center justify-between rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs ring-offset-background focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+                    magTargets.length === 0 && "text-muted-foreground",
+                  )}
+                >
+                  <span className="truncate">
+                    {magTargets.length === 0
+                      ? "Can draw…"
+                      : magTargets
+                          .map((id) => nameById.get(id) ?? `#${id}`)
+                          .join(", ")}
+                  </span>
+                  <ChevronDown className="ml-2 size-4 shrink-0 opacity-50" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent className="w-64 p-0" align="start">
+                <Command>
+                  <CommandInput placeholder="Search people…" />
+                  <CommandList>
+                    <CommandEmpty>No participants.</CommandEmpty>
+                    <CommandGroup>
+                      {participants.map((p) => {
+                        const selected = magTargets.includes(p.id);
+                        const isSelf = magGiver !== "" && p.id === Number(magGiver);
+                        return (
+                          <CommandItem
+                            key={p.id}
+                            value={`${p.name} ${p.id}`}
+                            onSelect={() => toggleMagTarget(p.id)}
+                          >
+                            <span
+                              className={cn(
+                                "flex size-4 items-center justify-center rounded-sm border",
+                                selected
+                                  ? "border-primary bg-primary text-primary-foreground"
+                                  : "border-muted-foreground/40",
+                              )}
+                            >
+                              {selected && <Check className="size-3" />}
+                            </span>
+                            <span className="truncate">{p.name}</span>
+                            {isSelf && (
+                              <span className="ml-auto text-xs text-muted-foreground">
+                                self
+                              </span>
+                            )}
+                          </CommandItem>
+                        );
+                      })}
+                    </CommandGroup>
+                  </CommandList>
+                </Command>
+              </PopoverContent>
+            </Popover>
+            <Button
+              type="submit"
+              disabled={!magGiver || magTargets.length === 0}
+            >
+              Add
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
         </>
       )}
 
@@ -462,8 +661,8 @@ export function AdminPanel({
         <CardHeader>
           <CardTitle>Run the draw</CardTitle>
           <CardDescription>
-            Assigns everyone respecting exclusions, avoids repeating past
-            pairings when possible, and delivers results.
+            Assigns everyone respecting exclusions and magnets, avoids repeating
+            past pairings when possible, and delivers results.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -488,7 +687,16 @@ export function AdminPanel({
                 />
               </div>
               <div className="flex flex-col gap-2 sm:col-span-2">
-                <Label>Delivery channels</Label>
+                <div className="flex items-center justify-between">
+                  <Label>Delivery channels</Label>
+                  <button
+                    type="button"
+                    onClick={() => setTab("technical")}
+                    className="text-xs text-muted-foreground underline hover:text-foreground"
+                  >
+                    Customize texts →
+                  </button>
+                </div>
                 <div className="grid gap-2 sm:grid-cols-2">
                   <DeliveryCheckbox
                     label="WhatsApp"
@@ -526,15 +734,23 @@ export function AdminPanel({
                 </div>
               </div>
               <div className="flex flex-col gap-2">
-                <Label>Avoid past pairings (draws)</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  value={historyDepth}
-                  onChange={(e) => setHistoryDepth(e.target.value)}
-                />
+                <Label>Avoid past pairings</Label>
+                <Select value={historyDepth} onValueChange={setHistoryDepth}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="0">Off (allow repeats)</SelectItem>
+                    <SelectItem value="1">Last draw</SelectItem>
+                    <SelectItem value="2">Last 2 draws</SelectItem>
+                    <SelectItem value="3">Last 3 draws</SelectItem>
+                    <SelectItem value="5">Last 5 draws</SelectItem>
+                    <SelectItem value="10">Last 10 draws</SelectItem>
+                    <SelectItem value="50">All past draws</SelectItem>
+                  </SelectContent>
+                </Select>
                 <p className="text-xs text-muted-foreground">
-                  0 = off · 1 = avoid last draw · 2 = last two, etc.
+                  Soft rule — relaxed automatically if no valid draw exists.
                 </p>
               </div>
               <div className="flex flex-col gap-2">

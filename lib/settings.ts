@@ -1,6 +1,12 @@
 import "server-only";
 import { inArray } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
+import {
+  MESSAGE_DEFAULTS,
+  MESSAGE_KEYS,
+  type MessageSettings,
+  type WhatsAppMessageMode,
+} from "@/lib/messages";
 
 /**
  * Site / OpenGraph metadata, edited at runtime from the admin panel and
@@ -62,6 +68,61 @@ export async function setOgSettings(partial: Partial<OgSettings>) {
     await db
       .insert(schema.appSetting)
       .values({ key: PREFIX + k, value: value ?? "", updatedAt: new Date() })
+      .onConflictDoUpdate({
+        target: schema.appSetting.key,
+        set: { value: value ?? "", updatedAt: new Date() },
+      });
+  }
+}
+
+const MSG_PREFIX = "msg.";
+
+/**
+ * Read customizable notification message templates, merged over defaults.
+ */
+export async function getMessageSettings(): Promise<MessageSettings> {
+  const out: MessageSettings = { ...MESSAGE_DEFAULTS };
+  try {
+    const rows = await db
+      .select()
+      .from(schema.appSetting)
+      .where(
+        inArray(
+          schema.appSetting.key,
+          MESSAGE_KEYS.map((k) => MSG_PREFIX + k),
+        ),
+      );
+
+    for (const r of rows) {
+      const k = r.key.slice(MSG_PREFIX.length) as keyof MessageSettings;
+      if (!MESSAGE_KEYS.includes(k) || r.value == null) continue;
+      if (k === "whatsappMode") {
+        if (r.value === "text" || r.value === "template") {
+          out.whatsappMode = r.value as WhatsAppMessageMode;
+        }
+      } else {
+        out[k] = r.value;
+      }
+    }
+  } catch {
+    // Defaults are fine if DB is unreachable or pre-migration.
+  }
+  return out;
+}
+
+/** Upsert a partial set of notification message settings. */
+export async function setMessageSettings(partial: Partial<MessageSettings>) {
+  const entries = Object.entries(partial).filter(([k]) =>
+    MESSAGE_KEYS.includes(k as keyof MessageSettings),
+  );
+  for (const [k, value] of entries) {
+    await db
+      .insert(schema.appSetting)
+      .values({
+        key: MSG_PREFIX + k,
+        value: value ?? "",
+        updatedAt: new Date(),
+      })
       .onConflictDoUpdate({
         target: schema.appSetting.key,
         set: { value: value ?? "", updatedAt: new Date() },

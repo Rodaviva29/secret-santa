@@ -40,6 +40,12 @@ interface SolveOptions {
    * Exclusions are symmetric, so callers should add both directions.
    */
   forbidden: Set<string>;
+  /**
+   * Optional per-giver whitelist of allowed receiver ids (magnets).
+   * If a giver is present in this map, they may only draw a receiver
+   * contained in their allowed set.
+   */
+  allowedByGiver: Map<number, Set<number>>;
   /** when true, a giver may be matched to themselves (self-draw). */
   allowSelfDraw?: boolean;
   /** how many random restarts before giving up */
@@ -48,12 +54,35 @@ interface SolveOptions {
 
 /**
  * Backtracking assignment. Each giver gets a distinct receiver that is
- * not forbidden, and (unless self-draw is allowed) not themselves.
+ * not forbidden, satisfies any magnet whitelist for that giver, and
+ * (unless self-draw is allowed) is not themselves.
  * Returns null if this restart fails.
  */
 function tryAssign(opts: SolveOptions): Map<number, number> | null {
-  const { ids, forbidden, allowSelfDraw = false } = opts;
-  const givers = shuffle(ids);
+  const { ids, forbidden, allowedByGiver, allowSelfDraw = false } = opts;
+
+  const isAllowed = (giver: number, receiver: number) => {
+    if (!allowSelfDraw && receiver === giver) return false;
+    if (forbidden.has(pairKey(giver, receiver))) return false;
+    const allowed = allowedByGiver.get(giver);
+    if (allowed && !allowed.has(receiver)) return false;
+    return true;
+  };
+
+  // Order most-constrained givers first (MRV) with random tie-breaking so
+  // tight magnet/exclusion pools don't get stuck in dead ends.
+  const degree = new Map<number, number>();
+  for (const g of ids) {
+    let count = 0;
+    for (const r of ids) {
+      if (isAllowed(g, r)) count++;
+    }
+    degree.set(g, count);
+  }
+  const givers = shuffle(ids).sort(
+    (a, b) => (degree.get(a) ?? 0) - (degree.get(b) ?? 0),
+  );
+
   const used = new Set<number>();
   const pairs = new Map<number, number>();
 
@@ -61,10 +90,7 @@ function tryAssign(opts: SolveOptions): Map<number, number> | null {
     if (i === givers.length) return true;
     const giver = givers[i];
     const candidates = shuffle(ids).filter(
-      (r) =>
-        (allowSelfDraw || r !== giver) &&
-        !used.has(r) &&
-        !forbidden.has(pairKey(giver, r)),
+      (r) => !used.has(r) && isAllowed(giver, r),
     );
     for (const receiver of candidates) {
       pairs.set(giver, receiver);
@@ -83,6 +109,11 @@ function tryAssign(opts: SolveOptions): Map<number, number> | null {
 export interface RunDrawOptions {
   /** when true, a participant may draw themselves. Default false. */
   allowSelfDraw?: boolean;
+  /**
+   * Directed magnet constraints `[giverId, targetId]`. Multiple entries for
+   * the same giver form an OR pool (giver must draw one of those targets).
+   */
+  magnets?: Array<[number, number]>;
 }
 
 /**
@@ -92,7 +123,7 @@ export interface RunDrawOptions {
  * @param exclusions symmetric forbidden pairs `[a, b]`
  * @param history    previous `giver->receiver` pairs to avoid as a soft
  *                   constraint (relaxed automatically if unsatisfiable)
- * @param options    extra solve options (e.g. allowSelfDraw)
+ * @param options    extra solve options (e.g. allowSelfDraw, magnets)
  */
 export function runDraw(
   ids: number[],
@@ -101,6 +132,7 @@ export function runDraw(
   options: RunDrawOptions = {},
 ): DrawResult {
   const allowSelfDraw = options.allowSelfDraw ?? false;
+  const magnets = options.magnets ?? [];
 
   if (ids.length < 2) {
     throw new DrawError("Need at least 2 participants to run a draw.");
@@ -112,15 +144,29 @@ export function runDraw(
     hard.add(pairKey(b, a));
   }
 
+  const allowedByGiver = new Map<number, Set<number>>();
+  for (const [giver, target] of magnets) {
+    let set = allowedByGiver.get(giver);
+    if (!set) {
+      set = new Set<number>();
+      allowedByGiver.set(giver, set);
+    }
+    set.add(target);
+  }
+
   // Quick feasibility check: every giver must have >=1 allowed receiver.
   // Self is only a candidate when self-draw is enabled.
   for (const g of ids) {
+    const allowed = allowedByGiver.get(g);
     const ok = ids.some(
-      (r) => (allowSelfDraw || r !== g) && !hard.has(pairKey(g, r)),
+      (r) =>
+        (allowSelfDraw || r !== g) &&
+        !hard.has(pairKey(g, r)) &&
+        (!allowed || allowed.has(r)),
     );
     if (!ok) {
       throw new DrawError(
-        "No valid assignment exists — exclusions are too restrictive.",
+        "No valid assignment exists — exclusions or magnets are too restrictive.",
       );
     }
   }
@@ -128,22 +174,32 @@ export function runDraw(
   const ATTEMPTS = 500;
   const histSet = new Set(history.map(([g, r]) => pairKey(g, r)));
 
-  // Phase 1: try to satisfy hard + soft (history) constraints.
+  // Phase 1: try to satisfy hard + magnet + soft (history) constraints.
   if (histSet.size > 0) {
     const softForbidden = new Set([...hard, ...histSet]);
     for (let i = 0; i < ATTEMPTS; i++) {
-      const pairs = tryAssign({ ids, forbidden: softForbidden, allowSelfDraw });
+      const pairs = tryAssign({
+        ids,
+        forbidden: softForbidden,
+        allowedByGiver,
+        allowSelfDraw,
+      });
       if (pairs) return { pairs };
     }
   }
 
-  // Phase 2: relax history, keep hard exclusions.
+  // Phase 2: relax history, keep hard exclusions and magnets.
   for (let i = 0; i < ATTEMPTS; i++) {
-    const pairs = tryAssign({ ids, forbidden: hard, allowSelfDraw });
+    const pairs = tryAssign({
+      ids,
+      forbidden: hard,
+      allowedByGiver,
+      allowSelfDraw,
+    });
     if (pairs) return { pairs };
   }
 
   throw new DrawError(
-    "Could not find a valid assignment after many attempts — try relaxing exclusions.",
+    "Could not find a valid assignment after many attempts — try relaxing exclusions or magnets.",
   );
 }
