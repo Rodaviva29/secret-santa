@@ -1453,7 +1453,7 @@ export function AdminPanel({
                   className="flex flex-col gap-2 sm:flex-row"
                 >
                   <Select value={magGiver} onValueChange={setMagGiver}>
-                    <SelectTrigger>
+                    <SelectTrigger className="sm:w-44 sm:shrink-0">
                       <SelectValue placeholder="Person" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1469,16 +1469,21 @@ export function AdminPanel({
                       <button
                         type="button"
                         className={cn(
-                          "flex h-9 w-full items-center justify-between rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs ring-offset-background focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+                          "flex h-9 w-full min-w-0 sm:flex-1 items-center justify-between rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs ring-offset-background focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
                           magTargets.length === 0 && "text-muted-foreground",
                         )}
                       >
                         <span className="truncate">
                           {magTargets.length === 0
                             ? "Can draw…"
-                            : magTargets
-                                .map((id) => nameById.get(id) ?? `#${id}`)
-                                .join(", ")}
+                            : magTargets.length <= 2
+                              ? magTargets
+                                  .map((id) => nameById.get(id) ?? `#${id}`)
+                                  .join(", ")
+                              : `${magTargets
+                                  .slice(0, 2)
+                                  .map((id) => nameById.get(id) ?? `#${id}`)
+                                  .join(", ")} +${magTargets.length - 2}`}
                         </span>
                         <ChevronDown className="ml-2 size-4 shrink-0 opacity-50" />
                       </button>
@@ -1525,6 +1530,7 @@ export function AdminPanel({
                   </Popover>
                   <Button
                     type="submit"
+                    className="shrink-0"
                     disabled={!magGiver || magTargets.length === 0}
                   >
                     Add
