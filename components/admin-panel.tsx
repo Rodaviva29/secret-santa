@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, ChevronDown, ChevronRight, Link2 as LinkIcon, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, Link2 as LinkIcon, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -34,12 +34,6 @@ import {
 } from "@/components/ui/command";
 import { Switch } from "@/components/ui/switch";
 import { DateTimePicker } from "@/components/ui/datetime-picker";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import type {
   Draw,
   Exclusion,
@@ -51,6 +45,7 @@ import type { MessageSettings } from "@/lib/messages";
 import type { DrawPairs } from "@/lib/pairings";
 import { OgSettingsForm } from "@/components/og-settings";
 import { MessageSettingsForm } from "@/components/message-settings";
+import { DrawHistory } from "@/components/draw-history";
 import { PhoneInput } from "@/components/phone-input";
 import { formatPhone } from "@/lib/phone";
 import { cn } from "@/lib/utils";
@@ -104,8 +99,9 @@ export function AdminPanel({
   integrations,
 }: Props) {
   const router = useRouter();
-  const [tab, setTab] = useState<"santa" | "draw" | "technical">("santa");
-  const [historyOpenId, setHistoryOpenId] = useState<number | null>(null);
+  const [tab, setTab] = useState<"santa" | "draw" | "history" | "technical">(
+    "santa",
+  );
   const nameById = new Map(participants.map((p) => [p.id, p.name]));
   const userById = new Map(users.map((u) => [u.id, u]));
 
@@ -300,6 +296,18 @@ export function AdminPanel({
           )}
         >
           Draw
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("history")}
+          className={cn(
+            "flex-1 rounded-sm px-3 py-1.5 font-medium transition-colors",
+            tab === "history"
+              ? "bg-primary text-primary-foreground"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          History
         </button>
         <button
           type="button"
@@ -845,124 +853,10 @@ export function AdminPanel({
           )}
         </CardContent>
       </Card>
-
-      {/* History */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Draw history</CardTitle>
-          <CardDescription>
-            Past draws inform future pairings. Pairs show here once their
-            reveal time has passed.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {pairings.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No draws yet.</p>
-          ) : (
-            <ul className="space-y-2 text-sm">
-              {pairings.map(({ draw: d, pairs }) => {
-                const pending =
-                  d.status !== "completed" && d.scheduledAt != null;
-                // Pairs are inspectable only once they're revealed (date
-                // passed); never-revealed / future draws stay hidden.
-                const visible =
-                  d.pairsVisibleAt != null &&
-                  new Date(d.pairsVisibleAt).getTime() <= Date.now();
-                const clickable = !pending && visible && pairs.length > 0;
-                const meta = pending ? (
-                  <>scheduled · {new Date(d.scheduledAt!).toLocaleString()}</>
-                ) : (
-                  <>
-                    {[
-                      d.deliverReveal && "reveal",
-                      d.deliverWhatsapp && "WhatsApp",
-                      d.deliverEmail && "email",
-                      d.deliverPush && "push",
-                    ]
-                      .filter(Boolean)
-                      .join(", ") || "no delivery"}
-                    {d.budget != null ? ` · budget ${d.budget}` : ""} ·{" "}
-                    {new Date(d.executedAt ?? d.createdAt).toLocaleDateString()}
-                    {!pending &&
-                      (d.pairsVisibleAt == null
-                        ? " · pairs hidden"
-                        : !visible
-                          ? ` · pairs reveal ${new Date(
-                              d.pairsVisibleAt,
-                            ).toLocaleDateString()}`
-                          : "")}
-                  </>
-                );
-                const inner = (
-                  <>
-                    <span>
-                      <span className="font-medium">{d.name}</span>
-                      <span className="block text-xs text-muted-foreground">
-                        {meta}
-                      </span>
-                    </span>
-                    {clickable && (
-                      <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
-                    )}
-                  </>
-                );
-                return (
-                  <li key={d.id}>
-                    {clickable ? (
-                      <button
-                        type="button"
-                        onClick={() => setHistoryOpenId(d.id)}
-                        className="flex w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-left hover:bg-accent"
-                      >
-                        {inner}
-                      </button>
-                    ) : (
-                      <div className="flex items-center justify-between gap-2 rounded-md border px-3 py-2">
-                        {inner}
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* History pairs modal */}
-      <Dialog
-        open={historyOpenId !== null}
-        onOpenChange={(o) => !o && setHistoryOpenId(null)}
-      >
-        <DialogContent>
-          {(() => {
-            const entry = pairings.find((p) => p.draw.id === historyOpenId);
-            if (!entry) return null;
-            const d = entry.draw;
-            return (
-              <>
-                <DialogHeader>
-                  <DialogTitle>{d.name}</DialogTitle>
-                </DialogHeader>
-                <ul className="space-y-1 text-sm">
-                  {entry.pairs.map((p, i) => (
-                    <li
-                      key={i}
-                      className="flex items-center gap-2 rounded-md border px-3 py-1.5"
-                    >
-                      <span className="font-medium">{p.giver}</span>
-                      <span className="text-muted-foreground">→</span>
-                      <span>{p.receiver}</span>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            );
-          })()}
-        </DialogContent>
-      </Dialog>
         </>
       )}
+
+      {tab === "history" && <DrawHistory pairings={pairings} />}
     </div>
   );
 }
