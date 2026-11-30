@@ -261,21 +261,60 @@ export function AdminPanel({
 
   /* -------- export / import participants -------- */
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
+  const [exportScope, setExportScope] = useState("all");
+  const [importDialogOpen, setImportDialogOpen] = useState(false);
+  const [importGroup, setImportGroup] = useState("none");
   const [importing, setImporting] = useState(false);
   const [importStatus, setImportStatus] = useState<{
     kind: "ok" | "error";
     text: string;
   } | null>(null);
 
-  function exportParticipants() {
-    const csv = participantsToCsv(participants);
+  function downloadCsvForScope(scope: string) {
+    const filtered =
+      scope === "all"
+        ? participants
+        : scope === "none"
+          ? participants.filter((p) => p.groupId == null)
+          : participants.filter((p) => p.groupId === Number(scope));
+
+    const csv = participantsToCsv(filtered);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "participants.csv";
+    const groupSlug =
+      scope === "all"
+        ? ""
+        : scope === "none"
+          ? "-ungrouped"
+          : `-${(groups.find((g) => g.id === Number(scope))?.name ?? "group")
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, "-")
+              .replace(/^-|-$/g, "")}`;
+    a.download = `participants${groupSlug}.csv`;
     a.click();
     URL.revokeObjectURL(url);
+    setExportDialogOpen(false);
+  }
+
+  function onExportClick() {
+    if (groups.length === 0) {
+      downloadCsvForScope("all");
+    } else {
+      setExportScope("all");
+      setExportDialogOpen(true);
+    }
+  }
+
+  function onImportClick() {
+    if (groups.length === 0) {
+      setImportGroup("none");
+      fileInputRef.current?.click();
+    } else {
+      setImportDialogOpen(true);
+    }
   }
 
   async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
@@ -283,6 +322,7 @@ export function AdminPanel({
     e.target.value = "";
     if (!file) return;
 
+    setImportDialogOpen(false);
     setImportStatus(null);
     setImporting(true);
     try {
@@ -299,7 +339,10 @@ export function AdminPanel({
       const res = await fetch("/api/participants/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ participants: items }),
+        body: JSON.stringify({
+          groupId: importGroup === "none" ? null : Number(importGroup),
+          participants: items,
+        }),
       });
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -567,7 +610,7 @@ export function AdminPanel({
               variant="outline"
               size="sm"
               disabled={importing}
-              onClick={() => fileInputRef.current?.click()}
+              onClick={onImportClick}
             >
               <Upload className="mr-1.5 size-3.5" />
               {importing ? "Importing…" : "Import"}
@@ -577,7 +620,7 @@ export function AdminPanel({
               variant="outline"
               size="sm"
               disabled={participants.length === 0}
-              onClick={exportParticipants}
+              onClick={onExportClick}
             >
               <Download className="mr-1.5 size-3.5" />
               Export
@@ -900,202 +943,107 @@ export function AdminPanel({
         </DialogContent>
       </Dialog>
 
-      {/* Exclusions */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Exclusions</CardTitle>
-          <CardDescription>
-            Forbidden pairs, neither person will draw the other.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <ul className="space-y-2">
-            {exclusions.length === 0 && (
-              <li className="text-sm text-muted-foreground">No exclusions.</li>
-            )}
-            {exclusions.map((ex) => (
-              <li
-                key={ex.id}
-                className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"
-              >
-                <span>
-                  {nameById.get(ex.aId) ?? `#${ex.aId}`} ⇄{" "}
-                  {nameById.get(ex.bId) ?? `#${ex.bId}`}
-                </span>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => delExclusion(ex.id)}
-                  aria-label="Remove"
-                >
-                  <Trash2 className="text-destructive" />
-                </Button>
-              </li>
-            ))}
-          </ul>
-          <form onSubmit={addExclusion} className="flex flex-col gap-2 sm:flex-row">
-            <Select value={exA} onValueChange={setExA}>
-              <SelectTrigger>
-                <SelectValue placeholder="Person A" />
-              </SelectTrigger>
-              <SelectContent>
-                {participants.map((p) => (
-                  <SelectItem key={p.id} value={String(p.id)}>
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={exB} onValueChange={setExB}>
-              <SelectTrigger>
-                <SelectValue placeholder="Person B" />
-              </SelectTrigger>
-              <SelectContent>
-                {participants.map((p) => (
-                  <SelectItem key={p.id} value={String(p.id)}>
-                    {p.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button type="submit" disabled={!exA || !exB}>
-              Add
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
-
-      {/* Magnets */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Magnets</CardTitle>
-          <CardDescription>
-            Force a person to only draw one of the selected targets.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <ul className="space-y-2">
-            {magnetEntries.length === 0 && (
-              <li className="text-sm text-muted-foreground">No magnets.</li>
-            )}
-            {magnetEntries.map(([giverId, targetIds]) => (
-              <li
-                key={giverId}
-                className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm"
-              >
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="font-medium">
-                    {nameById.get(giverId) ?? `#${giverId}`}
-                  </span>
-                  <span className="text-muted-foreground">→</span>
-                  {targetIds.map((tId) => (
-                    <span
-                      key={tId}
-                      className="inline-flex items-center gap-1 rounded-md bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground"
-                    >
-                      {nameById.get(tId) ?? `#${tId}`}
-                      <button
-                        type="button"
-                        onClick={() => delMagnet(giverId, tId)}
-                        className="rounded-sm text-muted-foreground hover:text-foreground"
-                        aria-label={`Remove ${nameById.get(tId) ?? `#${tId}`}`}
-                      >
-                        <X className="size-3" />
-                      </button>
-                    </span>
+      {/* Import group picker modal */}
+      <Dialog open={importDialogOpen} onOpenChange={setImportDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Import participants</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="flex flex-col gap-2">
+              <Label>Destination group</Label>
+              <Select value={importGroup} onValueChange={setImportGroup}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Ungrouped</SelectItem>
+                  {groups.map((g) => (
+                    <SelectItem key={g.id} value={String(g.id)}>
+                      {g.name}
+                    </SelectItem>
                   ))}
-                </div>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => delMagnet(giverId)}
-                  aria-label="Remove magnet"
-                >
-                  <Trash2 className="text-destructive" />
-                </Button>
-              </li>
-            ))}
-          </ul>
-          <form onSubmit={addMagnet} className="flex flex-col gap-2 sm:flex-row">
-            <Select value={magGiver} onValueChange={setMagGiver}>
-              <SelectTrigger>
-                <SelectValue placeholder="Person" />
-              </SelectTrigger>
-              <SelectContent>
-                {participants.map((p) => (
-                  <SelectItem key={p.id} value={String(p.id)}>
-                    {p.name}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                Accepts CSV (comma or semicolon) and JSON files.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setImportDialogOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Upload className="mr-1.5 size-4" />
+                Choose file…
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Export group picker modal */}
+      <Dialog open={exportDialogOpen} onOpenChange={setExportDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Export participants</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="flex flex-col gap-2">
+              <Label>Which participants to export</Label>
+              <Select value={exportScope} onValueChange={setExportScope}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">
+                    All participants ({participants.length})
                   </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Popover open={magOpen} onOpenChange={setMagOpen}>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  className={cn(
-                    "flex h-9 w-full items-center justify-between rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs ring-offset-background focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
-                    magTargets.length === 0 && "text-muted-foreground",
+                  {participants.some((p) => p.groupId == null) && (
+                    <SelectItem value="none">
+                      Ungrouped (
+                      {participants.filter((p) => p.groupId == null).length})
+                    </SelectItem>
                   )}
-                >
-                  <span className="truncate">
-                    {magTargets.length === 0
-                      ? "Can draw…"
-                      : magTargets
-                          .map((id) => nameById.get(id) ?? `#${id}`)
-                          .join(", ")}
-                  </span>
-                  <ChevronDown className="ml-2 size-4 shrink-0 opacity-50" />
-                </button>
-              </PopoverTrigger>
-              <PopoverContent className="w-64 p-0" align="start">
-                <Command>
-                  <CommandInput placeholder="Search people…" />
-                  <CommandList>
-                    <CommandEmpty>No participants.</CommandEmpty>
-                    <CommandGroup>
-                      {participants.map((p) => {
-                        const selected = magTargets.includes(p.id);
-                        const isSelf = magGiver !== "" && p.id === Number(magGiver);
-                        return (
-                          <CommandItem
-                            key={p.id}
-                            value={`${p.name} ${p.id}`}
-                            onSelect={() => toggleMagTarget(p.id)}
-                          >
-                            <span
-                              className={cn(
-                                "flex size-4 items-center justify-center rounded-sm border",
-                                selected
-                                  ? "border-primary bg-primary text-primary-foreground"
-                                  : "border-muted-foreground/40",
-                              )}
-                            >
-                              {selected && <Check className="size-3" />}
-                            </span>
-                            <span className="truncate">{p.name}</span>
-                            {isSelf && (
-                              <span className="ml-auto text-xs text-muted-foreground">
-                                self
-                              </span>
-                            )}
-                          </CommandItem>
-                        );
-                      })}
-                    </CommandGroup>
-                  </CommandList>
-                </Command>
-              </PopoverContent>
-            </Popover>
-            <Button
-              type="submit"
-              disabled={!magGiver || magTargets.length === 0}
-            >
-              Add
-            </Button>
-          </form>
-        </CardContent>
-      </Card>
+                  {groups.map((g) => {
+                    const count = participants.filter(
+                      (p) => p.groupId === g.id,
+                    ).length;
+                    return (
+                      <SelectItem key={g.id} value={String(g.id)}>
+                        {g.name} ({count})
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setExportDialogOpen(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={() => downloadCsvForScope(exportScope)}
+              >
+                <Download className="mr-1.5 size-4" />
+                Download CSV
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
         </>
       )}
 
@@ -1116,7 +1064,16 @@ export function AdminPanel({
               {groups.length > 0 && (
                 <div className="flex flex-col gap-2 sm:col-span-2">
                   <Label>Group</Label>
-                  <Select value={drawGroup} onValueChange={setDrawGroup}>
+                  <Select
+                    value={drawGroup}
+                    onValueChange={(v) => {
+                      setDrawGroup(v);
+                      setExA("");
+                      setExB("");
+                      setMagGiver("");
+                      setMagTargets([]);
+                    }}
+                  >
                     <SelectTrigger>
                       <SelectValue />
                     </SelectTrigger>
@@ -1344,6 +1301,240 @@ export function AdminPanel({
           )}
         </CardContent>
       </Card>
+
+      {(() => {
+        const scopedParticipants =
+          drawGroup === "all"
+            ? participants
+            : participants.filter((p) => p.groupId === Number(drawGroup));
+        const scopedIds = new Set(scopedParticipants.map((p) => p.id));
+        const scopedExclusions = exclusions.filter(
+          (ex) => scopedIds.has(ex.aId) && scopedIds.has(ex.bId),
+        );
+        const scopedMagnets = magnetEntries.filter(([giverId]) =>
+          scopedIds.has(giverId),
+        );
+        const activeGroupName =
+          drawGroup === "all"
+            ? null
+            : groups.find((g) => g.id === Number(drawGroup))?.name ?? null;
+
+        return (
+          <>
+            {/* Exclusions */}
+            <Card>
+              <CardHeader>
+                <CardTitle>
+                  Exclusions{activeGroupName ? ` · ${activeGroupName}` : ""}
+                </CardTitle>
+                <CardDescription>
+                  Forbidden pairs, neither person will draw the other.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <ul className="space-y-2">
+                  {scopedExclusions.length === 0 && (
+                    <li className="text-sm text-muted-foreground">
+                      No exclusions.
+                    </li>
+                  )}
+                  {scopedExclusions.map((ex) => (
+                    <li
+                      key={ex.id}
+                      className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"
+                    >
+                      <span>
+                        {nameById.get(ex.aId) ?? `#${ex.aId}`} ⇄{" "}
+                        {nameById.get(ex.bId) ?? `#${ex.bId}`}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => delExclusion(ex.id)}
+                        aria-label="Remove"
+                      >
+                        <Trash2 className="text-destructive" />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+                <form
+                  onSubmit={addExclusion}
+                  className="flex flex-col gap-2 sm:flex-row"
+                >
+                  <Select value={exA} onValueChange={setExA}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Person A" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {scopedParticipants.map((p) => (
+                        <SelectItem key={p.id} value={String(p.id)}>
+                          {p.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Select value={exB} onValueChange={setExB}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Person B" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {scopedParticipants.map((p) => (
+                        <SelectItem key={p.id} value={String(p.id)}>
+                          {p.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button type="submit" disabled={!exA || !exB}>
+                    Add
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+
+            {/* Magnets */}
+            <Card>
+              <CardHeader>
+                <CardTitle>
+                  Magnets{activeGroupName ? ` · ${activeGroupName}` : ""}
+                </CardTitle>
+                <CardDescription>
+                  Force a person to only draw one of the selected targets.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <ul className="space-y-2">
+                  {scopedMagnets.length === 0 && (
+                    <li className="text-sm text-muted-foreground">
+                      No magnets.
+                    </li>
+                  )}
+                  {scopedMagnets.map(([giverId, targetIds]) => (
+                    <li
+                      key={giverId}
+                      className="flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-medium">
+                          {nameById.get(giverId) ?? `#${giverId}`}
+                        </span>
+                        <span className="text-muted-foreground">→</span>
+                        {targetIds.map((tId) => (
+                          <span
+                            key={tId}
+                            className="inline-flex items-center gap-1 rounded-md bg-secondary px-2 py-0.5 text-xs font-medium text-secondary-foreground"
+                          >
+                            {nameById.get(tId) ?? `#${tId}`}
+                            <button
+                              type="button"
+                              onClick={() => delMagnet(giverId, tId)}
+                              className="rounded-sm text-muted-foreground hover:text-foreground"
+                              aria-label={`Remove ${nameById.get(tId) ?? `#${tId}`}`}
+                            >
+                              <X className="size-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => delMagnet(giverId)}
+                        aria-label="Remove magnet"
+                      >
+                        <Trash2 className="text-destructive" />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+                <form
+                  onSubmit={addMagnet}
+                  className="flex flex-col gap-2 sm:flex-row"
+                >
+                  <Select value={magGiver} onValueChange={setMagGiver}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="Person" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {scopedParticipants.map((p) => (
+                        <SelectItem key={p.id} value={String(p.id)}>
+                          {p.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Popover open={magOpen} onOpenChange={setMagOpen}>
+                    <PopoverTrigger asChild>
+                      <button
+                        type="button"
+                        className={cn(
+                          "flex h-9 w-full items-center justify-between rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs ring-offset-background focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+                          magTargets.length === 0 && "text-muted-foreground",
+                        )}
+                      >
+                        <span className="truncate">
+                          {magTargets.length === 0
+                            ? "Can draw…"
+                            : magTargets
+                                .map((id) => nameById.get(id) ?? `#${id}`)
+                                .join(", ")}
+                        </span>
+                        <ChevronDown className="ml-2 size-4 shrink-0 opacity-50" />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent className="w-64 p-0" align="start">
+                      <Command>
+                        <CommandInput placeholder="Search people…" />
+                        <CommandList>
+                          <CommandEmpty>No participants.</CommandEmpty>
+                          <CommandGroup>
+                            {scopedParticipants.map((p) => {
+                              const selected = magTargets.includes(p.id);
+                              const isSelf =
+                                magGiver !== "" && p.id === Number(magGiver);
+                              return (
+                                <CommandItem
+                                  key={p.id}
+                                  value={`${p.name} ${p.id}`}
+                                  onSelect={() => toggleMagTarget(p.id)}
+                                >
+                                  <span
+                                    className={cn(
+                                      "flex size-4 items-center justify-center rounded-sm border",
+                                      selected
+                                        ? "border-primary bg-primary text-primary-foreground"
+                                        : "border-muted-foreground/40",
+                                    )}
+                                  >
+                                    {selected && <Check className="size-3" />}
+                                  </span>
+                                  <span className="truncate">{p.name}</span>
+                                  {isSelf && (
+                                    <span className="ml-auto text-xs text-muted-foreground">
+                                      self
+                                    </span>
+                                  )}
+                                </CommandItem>
+                              );
+                            })}
+                          </CommandGroup>
+                        </CommandList>
+                      </Command>
+                    </PopoverContent>
+                  </Popover>
+                  <Button
+                    type="submit"
+                    disabled={!magGiver || magTargets.length === 0}
+                  >
+                    Add
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+          </>
+        );
+      })()}
         </>
       )}
 

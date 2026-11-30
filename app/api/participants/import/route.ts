@@ -5,6 +5,7 @@ import { badRequest, requireAdmin } from "@/lib/api";
 import { digitsOnly } from "@/lib/phone";
 
 const importSchema = z.object({
+  groupId: z.number().int().positive().nullable().optional(),
   participants: z
     .array(
       z.object({
@@ -33,7 +34,12 @@ export async function POST(req: NextRequest) {
   );
   const existingNames = new Set(existing.map((p) => p.name.trim().toLowerCase()));
 
-  const toInsert: Array<{ name: string; phone: string | null }> = [];
+  const targetGroupId = parsed.data.groupId ?? null;
+  const toInsert: Array<{
+    name: string;
+    phone: string | null;
+    groupId: number | null;
+  }> = [];
   let skipped = 0;
 
   for (const item of parsed.data.participants) {
@@ -48,7 +54,7 @@ export async function POST(req: NextRequest) {
       continue;
     }
 
-    toInsert.push({ name, phone });
+    toInsert.push({ name, phone, groupId: targetGroupId });
     existingNames.add(nameKey);
     if (phone) existingPhones.add(phone);
   }
