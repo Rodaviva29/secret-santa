@@ -4,7 +4,9 @@ import { useRouter } from "next/navigation";
 import {
   Check,
   ChevronDown,
+  ChevronRight,
   Download,
+  FolderPlus,
   Link2 as LinkIcon,
   Pencil,
   Trash2,
@@ -54,6 +56,7 @@ import type {
   Exclusion,
   Magnet,
   Participant,
+  ParticipantGroup,
 } from "@/lib/db/schema";
 import type { OgSettings } from "@/lib/settings";
 import type { MessageSettings } from "@/lib/messages";
@@ -82,6 +85,7 @@ interface Integrations {
 }
 
 interface Props {
+  groups: ParticipantGroup[];
   participants: Participant[];
   exclusions: Exclusion[];
   magnets: Magnet[];
@@ -108,6 +112,7 @@ type DrawResponse = {
 };
 
 export function AdminPanel({
+  groups,
   participants,
   exclusions,
   magnets,
@@ -144,16 +149,63 @@ export function AdminPanel({
     }
   }
 
+  /* -------- groups -------- */
+  const [newGroupName, setNewGroupName] = useState("");
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
+    () => new Set(),
+  );
+
+  function toggleGroup(key: string) {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }
+
+  async function addGroup(e: React.FormEvent) {
+    e.preventDefault();
+    const name = newGroupName.trim();
+    if (!name) return;
+    const res = await fetch("/api/groups", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (res.ok) {
+      setNewGroupName("");
+      router.refresh();
+    }
+  }
+
+  async function delGroup(g: ParticipantGroup) {
+    if (
+      !window.confirm(
+        `Delete group "${g.name}"? Participants in it will become ungrouped.`,
+      )
+    ) {
+      return;
+    }
+    const res = await fetch(`/api/groups/${g.id}`, { method: "DELETE" });
+    if (res.ok) router.refresh();
+  }
+
   /* -------- add participant -------- */
   const [pName, setPName] = useState("");
   const [pPhone, setPPhone] = useState("");
+  const [pGroup, setPGroup] = useState("none");
 
   async function addParticipant(e: React.FormEvent) {
     e.preventDefault();
     const res = await fetch("/api/participants", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: pName, phone: pPhone || undefined }),
+      body: JSON.stringify({
+        name: pName,
+        phone: pPhone || undefined,
+        groupId: pGroup === "none" ? null : Number(pGroup),
+      }),
     });
     if (res.ok) {
       setPName("");
@@ -171,6 +223,7 @@ export function AdminPanel({
   const [editing, setEditing] = useState<Participant | null>(null);
   const [editName, setEditName] = useState("");
   const [editPhone, setEditPhone] = useState("");
+  const [editGroup, setEditGroup] = useState("none");
   const [editBusy, setEditBusy] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
 
@@ -178,6 +231,7 @@ export function AdminPanel({
     setEditing(p);
     setEditName(p.name);
     setEditPhone(p.phone ?? "");
+    setEditGroup(p.groupId != null ? String(p.groupId) : "none");
     setEditError(null);
   }
 
@@ -192,6 +246,7 @@ export function AdminPanel({
       body: JSON.stringify({
         name: editName.trim(),
         phone: editPhone || null,
+        groupId: editGroup === "none" ? null : Number(editGroup),
       }),
     });
     setEditBusy(false);
@@ -346,6 +401,7 @@ export function AdminPanel({
 
   /* -------- run draw -------- */
   const [drawName, setDrawName] = useState("");
+  const [drawGroup, setDrawGroup] = useState("all");
   const [budget, setBudget] = useState("");
   // Delivery channels (any combination). The reveal page is always generated.
   const [deliverWhatsapp, setDeliverWhatsapp] = useState(false);
@@ -371,6 +427,7 @@ export function AdminPanel({
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         name: drawName || "Secret Santa",
+        groupId: drawGroup === "all" ? null : Number(drawGroup),
         budget: budget ? Number(budget) : null,
         // Reveal page is always generated; channels below are opt-in.
         deliverReveal: true,
@@ -540,8 +597,21 @@ export function AdminPanel({
               {importStatus.text}
             </p>
           )}
-          <ul className="space-y-2">
-            {participants.map((p) => {
+          {/* Create group */}
+          <form onSubmit={addGroup} className="flex gap-2">
+            <Input
+              placeholder="New group name (e.g. Family, Work)…"
+              value={newGroupName}
+              onChange={(e) => setNewGroupName(e.target.value)}
+            />
+            <Button type="submit" variant="outline" disabled={!newGroupName.trim()}>
+              <FolderPlus className="mr-1.5 size-4" />
+              Add group
+            </Button>
+          </form>
+
+          {(() => {
+            const renderRow = (p: Participant) => {
               const linkedUser = p.userId ? userById.get(p.userId) : undefined;
               return (
                 <li
@@ -552,9 +622,15 @@ export function AdminPanel({
                     <span>
                       {p.name}
                       {p.phone ? (
-                        <span className="text-muted-foreground"> · {formatPhone(p.phone)}</span>
+                        <span className="text-muted-foreground">
+                          {" "}
+                          · {formatPhone(p.phone)}
+                        </span>
                       ) : (
-                        <span className="text-muted-foreground"> · no phone</span>
+                        <span className="text-muted-foreground">
+                          {" "}
+                          · no phone
+                        </span>
                       )}
                     </span>
                     <div className="mt-0.5 flex items-center gap-1 text-xs">
@@ -577,7 +653,9 @@ export function AdminPanel({
                           linked account (not found)
                         </span>
                       ) : (
-                        <span className="text-muted-foreground">no account</span>
+                        <span className="text-muted-foreground">
+                          no account
+                        </span>
                       )}
                     </div>
                   </div>
@@ -625,8 +703,105 @@ export function AdminPanel({
                   </div>
                 </li>
               );
-            })}
-          </ul>
+            };
+
+            if (groups.length === 0) {
+              return (
+                <ul className="space-y-2">{participants.map(renderRow)}</ul>
+              );
+            }
+
+            const ungrouped = participants.filter((p) => p.groupId == null);
+            return (
+              <div className="space-y-3">
+                {groups.map((g) => {
+                  const key = `group-${g.id}`;
+                  const collapsed = collapsedGroups.has(key);
+                  const members = participants.filter(
+                    (p) => p.groupId === g.id,
+                  );
+                  return (
+                    <div key={g.id} className="rounded-md border">
+                      <div className="flex items-center justify-between gap-2 bg-muted/40 px-3 py-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleGroup(key)}
+                          className="flex flex-1 items-center gap-2 text-left text-sm font-medium"
+                        >
+                          {collapsed ? (
+                            <ChevronRight className="size-4 text-muted-foreground" />
+                          ) : (
+                            <ChevronDown className="size-4 text-muted-foreground" />
+                          )}
+                          <span>{g.name}</span>
+                          <span className="rounded bg-background px-1.5 py-0.5 text-xs font-normal text-muted-foreground border">
+                            {members.length}
+                          </span>
+                        </button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-7"
+                          onClick={() => delGroup(g)}
+                          aria-label={`Delete group ${g.name}`}
+                        >
+                          <Trash2 className="size-3.5 text-destructive" />
+                        </Button>
+                      </div>
+                      {!collapsed && (
+                        <div className="p-2">
+                          {members.length === 0 ? (
+                            <p className="px-2 py-1 text-xs text-muted-foreground">
+                              No participants in this group.
+                            </p>
+                          ) : (
+                            <ul className="space-y-2">
+                              {members.map(renderRow)}
+                            </ul>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                {ungrouped.length > 0 && (() => {
+                  const collapsed = collapsedGroups.has("ungrouped");
+                  return (
+                    <div className="rounded-md border">
+                      <div className="flex items-center justify-between gap-2 bg-muted/40 px-3 py-2">
+                        <button
+                          type="button"
+                          onClick={() => toggleGroup("ungrouped")}
+                          className="flex flex-1 items-center gap-2 text-left text-sm font-medium"
+                        >
+                          {collapsed ? (
+                            <ChevronRight className="size-4 text-muted-foreground" />
+                          ) : (
+                            <ChevronDown className="size-4 text-muted-foreground" />
+                          )}
+                          <span className="text-muted-foreground">
+                            Ungrouped
+                          </span>
+                          <span className="rounded bg-background px-1.5 py-0.5 text-xs font-normal text-muted-foreground border">
+                            {ungrouped.length}
+                          </span>
+                        </button>
+                      </div>
+                      {!collapsed && (
+                        <div className="p-2">
+                          <ul className="space-y-2">
+                            {ungrouped.map(renderRow)}
+                          </ul>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            );
+          })()}
+
           <form onSubmit={addParticipant} className="flex flex-col gap-2 sm:flex-row">
             <Input
               className="sm:flex-1"
@@ -638,6 +813,21 @@ export function AdminPanel({
             <div className="sm:flex-1">
               <PhoneInput value={pPhone} onChange={setPPhone} />
             </div>
+            {groups.length > 0 && (
+              <Select value={pGroup} onValueChange={setPGroup}>
+                <SelectTrigger className="sm:w-36">
+                  <SelectValue placeholder="Group" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Ungrouped</SelectItem>
+                  {groups.map((g) => (
+                    <SelectItem key={g.id} value={String(g.id)}>
+                      {g.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
             <Button type="submit">Add</Button>
           </form>
         </CardContent>
@@ -674,6 +864,24 @@ export function AdminPanel({
               </div>
               <PhoneInput value={editPhone} onChange={setEditPhone} />
             </div>
+            {groups.length > 0 && (
+              <div className="flex flex-col gap-2">
+                <Label>Group</Label>
+                <Select value={editGroup} onValueChange={setEditGroup}>
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Ungrouped</SelectItem>
+                    {groups.map((g) => (
+                      <SelectItem key={g.id} value={String(g.id)}>
+                        {g.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
             {editError && <p className="text-sm text-destructive">{editError}</p>}
             <div className="flex justify-end gap-2">
               <Button
@@ -905,6 +1113,35 @@ export function AdminPanel({
         <CardContent>
           <form onSubmit={runDraw} className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
+              {groups.length > 0 && (
+                <div className="flex flex-col gap-2 sm:col-span-2">
+                  <Label>Group</Label>
+                  <Select value={drawGroup} onValueChange={setDrawGroup}>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">
+                        All participants ({participants.length})
+                      </SelectItem>
+                      {groups.map((g) => {
+                        const count = participants.filter(
+                          (p) => p.groupId === g.id,
+                        ).length;
+                        return (
+                          <SelectItem key={g.id} value={String(g.id)}>
+                            {g.name} ({count})
+                          </SelectItem>
+                        );
+                      })}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">
+                    Only participants in this group are included, and past
+                    pairings are checked against this group&apos;s history.
+                  </p>
+                </div>
+              )}
               <div className="flex flex-col gap-2">
                 <Label>Draw name</Label>
                 <Input
@@ -1110,7 +1347,9 @@ export function AdminPanel({
         </>
       )}
 
-      {tab === "history" && <DrawHistory pairings={pairings} />}
+      {tab === "history" && (
+        <DrawHistory pairings={pairings} groups={groups} />
+      )}
     </div>
   );
 }

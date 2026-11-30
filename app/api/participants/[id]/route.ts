@@ -7,6 +7,7 @@ import { badRequest, requireAdmin } from "@/lib/api";
 const updateSchema = z.object({
   name: z.string().min(1).optional(),
   phone: z.string().trim().nullable().optional(),
+  groupId: z.number().int().positive().nullable().optional(),
   // Associate (or clear, with null) the participant with a user account.
   userId: z.string().min(1).nullable().optional(),
 });
@@ -56,6 +57,9 @@ export async function PUT(
         ...(parsed.data.name !== undefined ? { name: parsed.data.name } : {}),
         ...(parsed.data.phone !== undefined
           ? { phone: parsed.data.phone || null }
+          : {}),
+        ...(parsed.data.groupId !== undefined
+          ? { groupId: parsed.data.groupId }
           : {}),
         ...(parsed.data.userId !== undefined
           ? { userId: parsed.data.userId }

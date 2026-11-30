@@ -39,25 +39,49 @@ export function appBaseUrl() {
  * the scheduler (due draws). Throws {@link DrawError} on infeasible draws.
  */
 export async function executeDraw(draw: Draw): Promise<ExecuteResult> {
-  const participants = await db.select().from(schema.participant);
+  const participants =
+    draw.groupId != null
+      ? await db
+          .select()
+          .from(schema.participant)
+          .where(eq(schema.participant.groupId, draw.groupId))
+      : await db.select().from(schema.participant);
   if (participants.length < 2) {
-    throw new DrawError("Need at least 2 participants to run a draw.");
+    throw new DrawError(
+      draw.groupId != null
+        ? "Need at least 2 participants in this group to run a draw."
+        : "Need at least 2 participants to run a draw.",
+    );
   }
 
-  const exclusions = await db.select().from(schema.exclusion);
-  const magnets = await db.select().from(schema.magnet);
+  const participantIdSet = new Set(participants.map((p) => p.id));
+  const exclusions = (await db.select().from(schema.exclusion)).filter(
+    (e) => participantIdSet.has(e.aId) && participantIdSet.has(e.bId),
+  );
+  const magnets = (await db.select().from(schema.magnet)).filter((m) =>
+    participantIdSet.has(m.giverId),
+  );
 
   // History soft-constraint: avoid pairings from the most recent
-  // `historyDepth` other draws. 0 = disabled.
+  // `historyDepth` completed draws in the SAME group. 0 = disabled.
   let history: Array<[number, number]> = [];
   if (draw.historyDepth > 0) {
     const recentDraws = await db
-      .select({ id: schema.draw.id })
+      .select({
+        id: schema.draw.id,
+        groupId: schema.draw.groupId,
+        status: schema.draw.status,
+      })
       .from(schema.draw)
       .orderBy(desc(schema.draw.createdAt));
     const recentIds = new Set(
       recentDraws
-        .filter((d) => d.id !== draw.id)
+        .filter(
+          (d) =>
+            d.id !== draw.id &&
+            d.status === "completed" &&
+            (d.groupId ?? null) === (draw.groupId ?? null),
+        )
         .slice(0, draw.historyDepth)
         .map((d) => d.id),
     );

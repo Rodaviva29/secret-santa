@@ -14,6 +14,7 @@ export async function GET() {
 const createSchema = z.object({
   name: z.string().min(1),
   phone: z.string().trim().optional().nullable(),
+  groupId: z.number().int().positive().nullable().optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -29,6 +30,7 @@ export async function POST(req: NextRequest) {
       .values({
         name: parsed.data.name,
         phone: parsed.data.phone || null,
+        groupId: parsed.data.groupId ?? null,
       })
       .returning(),
   );

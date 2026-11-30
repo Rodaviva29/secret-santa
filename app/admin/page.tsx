@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { asc } from "drizzle-orm";
 import { ShieldCheck } from "lucide-react";
 import { db, schema } from "@/lib/db";
 import { getCurrentUser, isAdmin } from "@/lib/session";
@@ -16,6 +17,10 @@ export default async function AdminPage() {
   if (!user) redirect("/login");
   if (!(await isAdmin())) redirect("/dashboard");
 
+  const groups = await db
+    .select()
+    .from(schema.participantGroup)
+    .orderBy(asc(schema.participantGroup.createdAt));
   const participants = await db.select().from(schema.participant);
   const exclusions = await db.select().from(schema.exclusion);
   const magnets = await db.select().from(schema.magnet);
@@ -48,6 +53,7 @@ export default async function AdminPage() {
       </header>
 
       <AdminPanel
+        groups={groups}
         participants={participants}
         exclusions={exclusions}
         magnets={magnets}

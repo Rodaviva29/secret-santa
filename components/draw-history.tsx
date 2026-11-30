@@ -1,6 +1,16 @@
 "use client";
 import { useState } from "react";
-import { BarChart3, CalendarClock, ChevronRight, Coins, Gift, Users } from "lucide-react";
+import { useRouter } from "next/navigation";
+import {
+  BarChart3,
+  CalendarClock,
+  ChevronRight,
+  Coins,
+  Gift,
+  Trash2,
+  Users,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -14,18 +24,40 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import type { ParticipantGroup } from "@/lib/db/schema";
 import type { DrawPairs } from "@/lib/pairings";
 import { cn } from "@/lib/utils";
 
 interface Props {
   pairings: DrawPairs[];
+  groups: ParticipantGroup[];
 }
 
-export function DrawHistory({ pairings }: Props) {
+export function DrawHistory({ pairings, groups }: Props) {
+  const router = useRouter();
   const [historyOpenId, setHistoryOpenId] = useState<number | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
   const [chartMetric, setChartMetric] = useState<"participants" | "budget">(
     "participants",
   );
+  const groupNameById = new Map(groups.map((g) => [g.id, g.name]));
+
+  async function deleteDraw(id: number, name: string) {
+    if (
+      !window.confirm(
+        `Delete draw "${name}" and all its history/pairings? This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
+    setDeletingId(id);
+    const res = await fetch(`/api/draw/${id}`, { method: "DELETE" });
+    setDeletingId(null);
+    if (res.ok) {
+      if (historyOpenId === id) setHistoryOpenId(null);
+      router.refresh();
+    }
+  }
 
   const now = Date.now();
   const completed = pairings.filter((p) => p.draw.status === "completed");
@@ -394,10 +426,19 @@ export function DrawHistory({ pairings }: Props) {
                           : "")}
                   </>
                 );
+                const groupName =
+                  d.groupId != null ? groupNameById.get(d.groupId) : undefined;
                 const inner = (
                   <>
-                    <span>
-                      <span className="font-medium">{d.name}</span>
+                    <span className="min-w-0">
+                      <span className="flex flex-wrap items-center gap-1.5 font-medium">
+                        <span>{d.name}</span>
+                        {groupName && (
+                          <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px] font-normal text-secondary-foreground">
+                            {groupName}
+                          </span>
+                        )}
+                      </span>
                       <span className="block text-xs text-muted-foreground">
                         {meta}
                       </span>
@@ -408,20 +449,30 @@ export function DrawHistory({ pairings }: Props) {
                   </>
                 );
                 return (
-                  <li key={d.id}>
+                  <li key={d.id} className="flex items-center gap-2">
                     {clickable ? (
                       <button
                         type="button"
                         onClick={() => setHistoryOpenId(d.id)}
-                        className="flex w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-left hover:bg-accent"
+                        className="flex flex-1 items-center justify-between gap-2 rounded-md border px-3 py-2 text-left hover:bg-accent"
                       >
                         {inner}
                       </button>
                     ) : (
-                      <div className="flex items-center justify-between gap-2 rounded-md border px-3 py-2">
+                      <div className="flex flex-1 items-center justify-between gap-2 rounded-md border px-3 py-2">
                         {inner}
                       </div>
                     )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      disabled={deletingId === d.id}
+                      onClick={() => deleteDraw(d.id, d.name)}
+                      aria-label={`Delete ${d.name}`}
+                    >
+                      <Trash2 className="size-4 text-destructive" />
+                    </Button>
                   </li>
                 );
               })}

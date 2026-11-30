@@ -20,6 +20,7 @@ export async function GET() {
 
 const bodySchema = z.object({
   name: z.string().min(1),
+  groupId: z.number().int().positive().nullable().optional(),
   budget: z.number().int().nonnegative().nullable().optional(),
   // Delivery channels — any combination (reveal page always generated).
   deliverReveal: z.boolean().default(true),
@@ -63,9 +64,19 @@ export async function POST(req: NextRequest) {
   const isFuture = scheduledAt != null && scheduledAt.getTime() > Date.now();
 
   // Quick participant check up-front so scheduling a doomed draw fails fast.
-  const participants = await db.select().from(schema.participant);
+  const participants =
+    cfg.groupId != null
+      ? await db
+          .select()
+          .from(schema.participant)
+          .where(eq(schema.participant.groupId, cfg.groupId))
+      : await db.select().from(schema.participant);
   if (participants.length < 2) {
-    return badRequest("Need at least 2 participants to run a draw.");
+    return badRequest(
+      cfg.groupId != null
+        ? "Need at least 2 participants in this group to run a draw."
+        : "Need at least 2 participants to run a draw.",
+    );
   }
 
   // Always create the draw row first (status draft).
@@ -74,6 +85,7 @@ export async function POST(req: NextRequest) {
       .insert(schema.draw)
       .values({
         name: cfg.name,
+        groupId: cfg.groupId ?? null,
         budget: cfg.budget ?? null,
         deliverReveal: cfg.deliverReveal,
         deliverWhatsapp: cfg.deliverWhatsapp,

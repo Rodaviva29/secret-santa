@@ -75,6 +75,16 @@ export const verification = pgTable("verification", {
 /* ------------------------------------------------------------------ */
 
 /**
+ * A group of participants (e.g. "Family", "Work"). Draws can target a
+ * specific group so pairings and history stay isolated per group.
+ */
+export const participantGroup = pgTable("participant_group", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+/**
  * A participant in the secret santa. One per real person.
  * Linked to a Better Auth user once they sign up; `phone` kept for
  * WhatsApp delivery.
@@ -82,6 +92,9 @@ export const verification = pgTable("verification", {
 export const participant = pgTable("participant", {
   id: serial("id").primaryKey(),
   userId: text("user_id").references(() => user.id, { onDelete: "set null" }),
+  groupId: integer("group_id").references(() => participantGroup.id, {
+    onDelete: "set null",
+  }),
   name: text("name").notNull(),
   phone: text("phone"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
@@ -98,6 +111,9 @@ export type DrawStatus = "draft" | "completed";
 export const draw = pgTable("draw", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
+  groupId: integer("group_id").references(() => participantGroup.id, {
+    onDelete: "set null",
+  }),
   budget: integer("budget"),
   // Legacy single delivery mode. Superseded by the per-channel booleans
   // below; kept for back-compat / existing rows.
@@ -232,6 +248,7 @@ export const appSetting = pgTable("app_setting", {
 });
 
 export type User = typeof user.$inferSelect;
+export type ParticipantGroup = typeof participantGroup.$inferSelect;
 export type Participant = typeof participant.$inferSelect;
 export type Draw = typeof draw.$inferSelect;
 export type Assignment = typeof assignment.$inferSelect;
