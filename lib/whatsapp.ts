@@ -1,4 +1,5 @@
 import "server-only";
+import { digitsOnly } from "@/lib/phone";
 
 /**
  * Meta WhatsApp Cloud API delivery.
@@ -9,7 +10,7 @@ import "server-only";
  * collected and returned instead of being swallowed in a console.error.
  */
 
-const GRAPH_VERSION = "v19.0";
+const GRAPH_VERSION = process.env.WA_GRAPH_VERSION ?? "v22.0";
 
 export interface SendInput {
   /** recipient phone in international format, digits only e.g. 351912345678 */
@@ -55,26 +56,30 @@ async function sendOne(input: SendInput): Promise<SendResult> {
   const { token, phoneId, template, language } = getBaseConfig();
   const url = `https://graph.facebook.com/${GRAPH_VERSION}/${phoneId}/messages`;
   const mode = input.mode ?? "template";
+  const to = digitsOnly(input.to);
+
+  if (!to) {
+    console.warn(`[whatsapp] skipped invalid phone "${input.to}"`);
+    return { to: input.to, ok: false, error: "Invalid phone number." };
+  }
 
   let body: Record<string, unknown>;
   if (mode === "text") {
     body = {
       messaging_product: "whatsapp",
-      to: input.to,
+      to,
       type: "text",
       text: { body: input.text ?? "" },
     };
   } else {
     if (!template) {
-      return {
-        to: input.to,
-        ok: false,
-        error: "WA_TEMPLATE_NAME is not set for template mode.",
-      };
+      const msg = "WA_TEMPLATE_NAME is not set for template mode.";
+      console.error(`[whatsapp] -> ${to} failed: ${msg}`);
+      return { to, ok: false, error: msg };
     }
     body = {
       messaging_product: "whatsapp",
-      to: input.to,
+      to,
       type: "template",
       template: {
         name: template,
@@ -93,6 +98,9 @@ async function sendOne(input: SendInput): Promise<SendResult> {
   }
 
   try {
+    console.log(
+      `[whatsapp] sending (${mode}${mode === "template" ? `:${template}/${language}` : ""}) -> ${to}`,
+    );
     const res = await fetch(url, {
       method: "POST",
       headers: {
@@ -101,17 +109,19 @@ async function sendOne(input: SendInput): Promise<SendResult> {
       },
       body: JSON.stringify(body),
     });
+    const text = await res.text();
     if (!res.ok) {
-      const text = await res.text();
-      return { to: input.to, ok: false, error: `HTTP ${res.status}: ${text}` };
+      console.error(
+        `[whatsapp] -> ${to} failed (HTTP ${res.status}): ${text}`,
+      );
+      return { to, ok: false, error: `HTTP ${res.status}: ${text}` };
     }
-    return { to: input.to, ok: true };
+    console.log(`[whatsapp] -> ${to} accepted (HTTP ${res.status}): ${text}`);
+    return { to, ok: true };
   } catch (e) {
-    return {
-      to: input.to,
-      ok: false,
-      error: e instanceof Error ? e.message : String(e),
-    };
+    const err = e instanceof Error ? e.message : String(e);
+    console.error(`[whatsapp] -> ${to} error: ${err}`);
+    return { to, ok: false, error: err };
   }
 }
 

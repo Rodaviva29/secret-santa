@@ -105,43 +105,52 @@ export async function executeDraw(draw: Draw): Promise<ExecuteResult> {
   };
 
   // ---- WhatsApp (channel-gated) ----
-  if (draw.deliverWhatsapp && isWhatsAppConfigured()) {
-    const inputs: SendInput[] = [];
-    const skipped: string[] = [];
-    for (const r of rows) {
-      const giver = byId.get(r.giverId)!;
-      if (!giver.phone) {
-        skipped.push(`${giver.name} has no phone number`);
-        continue;
+  if (draw.deliverWhatsapp) {
+    if (!isWhatsAppConfigured()) {
+      console.warn(
+        `[draw #${draw.id}] WhatsApp delivery requested but not configured (missing WA_API_TOKEN or WA_PHONE_NUMBER_ID).`,
+      );
+    } else {
+      const inputs: SendInput[] = [];
+      const skipped: string[] = [];
+      for (const r of rows) {
+        const giver = byId.get(r.giverId)!;
+        if (!giver.phone) {
+          skipped.push(`${giver.name} has no phone number`);
+          continue;
+        }
+        const vars = varsFor(r);
+        if (messages.whatsappMode === "template") {
+          inputs.push({
+            to: giver.phone,
+            mode: "template",
+            giverName: giver.name,
+            secondParam: renderMessageTemplate(
+              messages.whatsappTemplateParam,
+              vars,
+            ),
+          });
+        } else {
+          inputs.push({
+            to: giver.phone,
+            mode: "text",
+            text: renderMessageTemplate(messages.whatsappBody, vars),
+          });
+        }
       }
-      const vars = varsFor(r);
-      if (messages.whatsappMode === "template") {
-        inputs.push({
-          to: giver.phone,
-          mode: "template",
-          giverName: giver.name,
-          secondParam: renderMessageTemplate(
-            messages.whatsappTemplateParam,
-            vars,
-          ),
-        });
-      } else {
-        inputs.push({
-          to: giver.phone,
-          mode: "text",
-          text: renderMessageTemplate(messages.whatsappBody, vars),
-        });
-      }
+      const results = await sendBatch(inputs);
+      delivery.whatsapp = {
+        sent: results.filter((x) => x.ok).length,
+        failed: results.filter((x) => !x.ok).length + skipped.length,
+        errors: [
+          ...skipped,
+          ...results.filter((x) => !x.ok).map((x) => `${x.to}: ${x.error}`),
+        ],
+      };
+      console.log(
+        `[draw #${draw.id}] WhatsApp (${messages.whatsappMode}): ${delivery.whatsapp.sent} sent, ${delivery.whatsapp.failed} failed`,
+      );
     }
-    const results = await sendBatch(inputs);
-    delivery.whatsapp = {
-      sent: results.filter((x) => x.ok).length,
-      failed: results.filter((x) => !x.ok).length + skipped.length,
-      errors: [
-        ...skipped,
-        ...results.filter((x) => !x.ok).map((x) => `${x.to}: ${x.error}`),
-      ],
-    };
   }
 
   // ---- Email (channel-gated) ----

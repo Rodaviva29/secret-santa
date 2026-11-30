@@ -125,6 +125,11 @@ export function MessageSettingsForm({ initial }: { initial: MessageSettings }) {
                     {renderMessageTemplate(form.whatsappBody, SAMPLE_VARS)}
                   </span>
                 </p>
+                <p className="text-xs text-amber-600 dark:text-amber-400">
+                  Note: Meta Cloud API only delivers free-form text if the
+                  recipient messaged your WhatsApp number in the last 24h. Turn
+                  on &quot;Use Meta template&quot; to initiate messages anytime.
+                </p>
               </div>
             ) : (
               <div className="flex flex-col gap-1.5">

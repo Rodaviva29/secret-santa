@@ -79,9 +79,15 @@ const MSG_PREFIX = "msg.";
 
 /**
  * Read customizable notification message templates, merged over defaults.
+ * When `WA_TEMPLATE_NAME` is configured and no explicit `whatsappMode` is
+ * saved yet, defaults to `"template"` so Meta delivers business-initiated
+ * messages outside the 24h window.
  */
 export async function getMessageSettings(): Promise<MessageSettings> {
-  const out: MessageSettings = { ...MESSAGE_DEFAULTS };
+  const out: MessageSettings = {
+    ...MESSAGE_DEFAULTS,
+    whatsappMode: process.env.WA_TEMPLATE_NAME ? "template" : "text",
+  };
   try {
     const rows = await db
       .select()
