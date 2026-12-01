@@ -6,6 +6,9 @@ import {
   CalendarClock,
   ChevronRight,
   Coins,
+  Download,
+  Eye,
+  EyeOff,
   Gift,
   Trash2,
   Users,
@@ -36,11 +39,57 @@ interface Props {
 export function DrawHistory({ pairings, groups }: Props) {
   const router = useRouter();
   const [historyOpenId, setHistoryOpenId] = useState<number | null>(null);
+  const [revealedRows, setRevealedRows] = useState<Set<number>>(() => new Set());
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [chartMetric, setChartMetric] = useState<"participants" | "budget">(
     "participants",
   );
   const groupNameById = new Map(groups.map((g) => [g.id, g.name]));
+
+  function openDrawModal(id: number) {
+    setRevealedRows(new Set());
+    setHistoryOpenId(id);
+  }
+
+  function toggleRevealRow(index: number) {
+    setRevealedRows((prev) => {
+      const next = new Set(prev);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+  }
+
+  function exportDrawJson(entry: DrawPairs) {
+    const d = entry.draw;
+    const payload = {
+      draw: {
+        id: d.id,
+        name: d.name,
+        group: d.groupId != null ? (groupNameById.get(d.groupId) ?? null) : null,
+        budget: d.budget,
+        allowSelfDraw: d.allowSelfDraw,
+        fullCircle: d.fullCircle,
+        historyDepth: d.historyDepth,
+        executedAt: d.executedAt ?? d.createdAt,
+        pairsVisibleAt: d.pairsVisibleAt,
+      },
+      pairs: entry.pairs,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: "application/json;charset=utf-8;",
+    });
+    const url = URL.createObjectURL(blob);
+    const slug = d.name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `draw-${slug || d.id}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
 
   async function deleteDraw(id: number, name: string) {
     if (
@@ -449,19 +498,45 @@ export function DrawHistory({ pairings, groups }: Props) {
                   </>
                 );
                 return (
-                  <li key={d.id} className="flex items-center gap-2">
+                  <li key={d.id} className="flex items-center gap-1.5">
                     {clickable ? (
                       <button
                         type="button"
-                        onClick={() => setHistoryOpenId(d.id)}
-                        className="flex flex-1 items-center justify-between gap-2 rounded-md border px-3 py-2 text-left hover:bg-accent"
+                        onClick={() => openDrawModal(d.id)}
+                        className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border px-3 py-2 text-left hover:bg-accent"
                       >
                         {inner}
                       </button>
                     ) : (
-                      <div className="flex flex-1 items-center justify-between gap-2 rounded-md border px-3 py-2">
+                      <div className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-md border px-3 py-2">
                         {inner}
                       </div>
+                    )}
+                    {!pending && pairs.length > 0 && (
+                      <>
+                        {!visible && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => openDrawModal(d.id)}
+                            title="Preview draw (pairs hidden until clicked)"
+                            aria-label={`Preview ${d.name}`}
+                          >
+                            <Eye className="size-4 text-muted-foreground" />
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          onClick={() => exportDrawJson({ draw: d, pairs })}
+                          title="Export draw JSON (without viewing)"
+                          aria-label={`Export ${d.name}`}
+                        >
+                          <Download className="size-4 text-muted-foreground" />
+                        </Button>
+                      </>
                     )}
                     <Button
                       type="button"
@@ -481,32 +556,99 @@ export function DrawHistory({ pairings, groups }: Props) {
         </CardContent>
       </Card>
 
-      {/* History pairs modal */}
+      {/* History pairs modal (spoiler-safe: pairs hidden by default) */}
       <Dialog
         open={historyOpenId !== null}
-        onOpenChange={(o) => !o && setHistoryOpenId(null)}
+        onOpenChange={(o) => {
+          if (!o) {
+            setHistoryOpenId(null);
+            setRevealedRows(new Set());
+          }
+        }}
       >
-        <DialogContent>
+        <DialogContent className="max-h-[85vh] overflow-y-auto">
           {(() => {
             const entry = pairings.find((p) => p.draw.id === historyOpenId);
             if (!entry) return null;
             const d = entry.draw;
+            const allRevealed =
+              entry.pairs.length > 0 &&
+              revealedRows.size === entry.pairs.length;
             return (
               <>
                 <DialogHeader>
                   <DialogTitle>{d.name}</DialogTitle>
                 </DialogHeader>
-                <ul className="space-y-1 text-sm">
-                  {entry.pairs.map((p, i) => (
-                    <li
-                      key={i}
-                      className="flex items-center gap-2 rounded-md border px-3 py-1.5"
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                  <span>Click any row to reveal or hide the match.</span>
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      onClick={() =>
+                        setRevealedRows(
+                          allRevealed
+                            ? new Set()
+                            : new Set(entry.pairs.map((_, i) => i)),
+                        )
+                      }
                     >
-                      <span className="font-medium">{p.giver}</span>
-                      <span className="text-muted-foreground">→</span>
-                      <span>{p.receiver}</span>
-                    </li>
-                  ))}
+                      {allRevealed ? (
+                        <>
+                          <EyeOff className="mr-1 size-3.5" />
+                          Hide all
+                        </>
+                      ) : (
+                        <>
+                          <Eye className="mr-1 size-3.5" />
+                          Reveal all
+                        </>
+                      )}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2 text-xs"
+                      onClick={() => exportDrawJson(entry)}
+                    >
+                      <Download className="mr-1 size-3.5" />
+                      Export JSON
+                    </Button>
+                  </div>
+                </div>
+                <ul className="space-y-1.5 text-sm">
+                  {entry.pairs.map((p, i) => {
+                    const shown = revealedRows.has(i);
+                    return (
+                      <li key={i}>
+                        <button
+                          type="button"
+                          onClick={() => toggleRevealRow(i)}
+                          className="flex w-full items-center justify-between gap-2 rounded-md border px-3 py-2 text-left transition-colors hover:bg-accent"
+                        >
+                          <span className="flex items-center gap-2">
+                            <span className="font-medium">{p.giver}</span>
+                            <span className="text-muted-foreground">→</span>
+                            {shown ? (
+                              <span>{p.receiver}</span>
+                            ) : (
+                              <span className="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground select-none">
+                                click to reveal
+                              </span>
+                            )}
+                          </span>
+                          {shown ? (
+                            <EyeOff className="size-3.5 shrink-0 text-muted-foreground" />
+                          ) : (
+                            <Eye className="size-3.5 shrink-0 text-muted-foreground" />
+                          )}
+                        </button>
+                      </li>
+                    );
+                  })}
                 </ul>
               </>
             );
