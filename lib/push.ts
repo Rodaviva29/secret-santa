@@ -1,5 +1,6 @@
 import "server-only";
-import webpush from "web-push";
+// web-push 4 is ESM-only with named exports (no default export).
+import * as webpush from "web-push";
 import { eq, inArray } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 
